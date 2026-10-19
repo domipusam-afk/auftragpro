@@ -2,7 +2,7 @@ import type { Express, Request, Response } from "express";
 import type { Server } from "node:http";
 import multer from "multer";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import supabase, { getServiceRoleClient, getSupabaseAuthClient, runWithSupabaseClient } from "./supabase";
+import supabase, { getServiceRoleClient, getSupabaseAuthClient, getSupabaseForRequest, runWithSupabaseClient } from "./supabase";
 import * as fs from "fs";
 import * as path from "path";
 import bcrypt from "bcryptjs";
@@ -9596,7 +9596,10 @@ export async function registerRoutes(
         userId: req.auth.userId,
         tenantId: req.auth.tenantId,
         rolle: typeof req.auth.rolle === "string" ? req.auth.rolle : "",
-        client: supabase,
+        // Direkt der Client dieser Anfrage (mit dem JWT des Nutzers). Der
+        // kontextabhaengige Proxy `supabase` geht nach Datei-Uploads (multer)
+        // verloren und faellt dann auf den anonymen Client zurueck.
+        client: getSupabaseForRequest(req),
       };
     }
 

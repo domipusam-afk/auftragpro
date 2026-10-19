@@ -310,7 +310,18 @@ function DokumenteTab({ id, dokumente }: { id: string; dokumente: Dokument[] }) 
         method: "POST",
         body: fd,
       });
-      if (!r.ok) throw new Error(await r.text());
+      if (!r.ok) {
+        // Server liefert {"message": "..."} - nur den Text anzeigen, nicht das rohe JSON.
+        const raw = await r.text();
+        let msg = raw;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.message === "string") msg = parsed.message;
+        } catch {
+          /* kein JSON: Rohtext verwenden */
+        }
+        throw new Error(msg || `Upload fehlgeschlagen (${r.status})`);
+      }
       return r.json();
     },
     onSuccess: () => {
