@@ -2783,7 +2783,7 @@ export async function registerRoutes(
         <div style="font-size:6pt;font-weight:700;text-transform:uppercase;text-align:right;margin-top:6mm;">Annahmestelle</div>
       </div>
     </div>
-    <div style="width:90mm;flex-shrink:0;padding:0 5mm;display:flex;flex-direction:column;align-items:flex-start;">
+    <div style="width:51mm;flex-shrink:0;padding:0 5mm;box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;">
       <div style="font-size:11pt;font-weight:700;margin-bottom:4mm;">Zahlteil</div>
       ${qrCodeSvg ? `<div style="width:46mm;height:46mm;margin-bottom:4mm;flex-shrink:0;">${qrCodeSvg}</div>` : `<div style="width:46mm;height:46mm;border:1.5px dashed #bbb;display:flex;align-items:center;justify-content:center;font-size:7pt;color:#999;text-align:center;margin-bottom:4mm;flex-shrink:0;">QR-Code<br>IBAN prüfen</div>`}
       <div style="display:flex;gap:8mm;align-items:flex-end;">
