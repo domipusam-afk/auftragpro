@@ -2698,6 +2698,7 @@ export async function registerRoutes(
 
     let qrCodeSvg = "";
     let qrIbanError = "";
+    let qrRefText = "";
     const ibanValid = /^(CH|LI)[0-9]{19}$/.test(ibanClean);
     if (!ibanClean) {
       qrIbanError = "Keine IBAN hinterlegt — bitte in Einstellungen → Bank eintragen.";
@@ -2719,6 +2720,8 @@ export async function registerRoutes(
         };
 
         const qrRef = isQrIban ? genQrRef(rechnungsNr) : undefined;
+        // Referenz in Fuenfergruppen (erste Gruppe 2 Ziffern), wie im Schweizer Zahlteil ueblich.
+        if (qrRef) qrRefText = qrRef.replace(/^(\d{2})(\d{5})(\d{5})(\d{5})(\d{5})(\d{5})$/, "$1 $2 $3 $4 $5 $6");
 
         const qrBillData: any = {
           currency: "CHF" as const,
@@ -2770,6 +2773,7 @@ export async function registerRoutes(
       <div style="font-size:11pt;font-weight:700;margin-bottom:4mm;">Empfangsschein</div>
       <div style="font-size:6pt;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;">Konto / Zahlbar an</div>
       <div style="font-size:8pt;line-height:1.35;margin-bottom:3mm;">${ibanFormatted}<br>${firmaName}<br>${firmaAdr}<br>${firmaPlz} ${firmaOrt}</div>
+      ${qrRefText ? `<div style="font-size:6pt;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;">Referenz</div><div style="font-size:8pt;line-height:1.35;margin-bottom:3mm;">${qrRefText}</div>` : ""}
       ${empfaenger ? `<div style="font-size:6pt;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;">Zahlbar durch</div><div style="font-size:8pt;line-height:1.35;margin-bottom:3mm;">${empfaenger}${empStrasse ? "<br>" + empStrasse : ""}${empPlzOrt ? "<br>" + empPlzOrt : ""}</div>` : ""}
       <div style="margin-top:auto;">
         <div style="display:flex;gap:4mm;align-items:flex-end;">
@@ -2792,6 +2796,7 @@ export async function registerRoutes(
         <div style="font-size:6pt;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:1mm;">Konto / Zahlbar an</div>
         <div style="font-size:8.5pt;line-height:1.4;">${ibanFormatted}<br>${firmaName}<br>${firmaAdr}<br>${firmaPlz} ${firmaOrt}</div>
       </div>
+      ${qrRefText ? `<div><div style="font-size:6pt;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:1mm;">Referenz</div><div style="font-size:8.5pt;line-height:1.4;">${qrRefText}</div></div>` : ""}
       <div>
         <div style="font-size:6pt;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:1mm;">Zusätzliche Informationen</div>
         <div style="font-size:8.5pt;line-height:1.4;">Rechnung ${rechnungsNr}${faelligStr ? "<br>Zahlbar bis: " + faelligStr : ""}</div>
