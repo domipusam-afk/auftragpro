@@ -1904,7 +1904,6 @@ export async function registerRoutes(
     // Vereinfachung: Es gibt nur noch Design A. Gespeicherte Werte B/C/E/G in der DB
     // werden bewusst ignoriert (die alten Layouts bleiben als Code erhalten, sind aber
     // nicht mehr waehlbar).
-    const design: string = "A";
     const logoScale  = v.logo_scale   || 100;
     const logoUrl    = v.logo_data_url || data.firmenlogo || null;
     const slogan     = v.slogan       || "";
@@ -2022,43 +2021,20 @@ export async function registerRoutes(
 
     // Header
     let headerHtml = "";
-    if (design === "B") {
-      headerHtml = `<div style="background:${hc};color:${hcText};padding:22px 40px 18px;display:flex;align-items:center;gap:16px;${logoPos==="rechts"?"flex-direction:row-reverse":""}">
-        <div style="flex-shrink:0">${logoHtml}</div>
-        <div style="flex:1;">
-          <div style="font-size:15pt;font-weight:700;color:${hcText};">${data.firma}</div>
-          ${slogan ? `<div style="font-size:9pt;opacity:0.85;color:${hcText};">${slogan}</div>` : ""}
-        </div>
-        <div style="text-align:right;font-size:8pt;opacity:0.85;color:${hcText};">${data.firmaAdresse}<br>${data.firmaPlzOrt}</div>
-      </div>`;
-    } else if (design === "C") {
-      headerHtml = `<div style="padding:16px 40px 6px;">${logoHtml}</div>`;
-    } else if (design === "E") {
-      // Elegant: Gradient-Linie
-      headerHtml = `<div style="padding:20px 40px 10px;display:flex;align-items:center;justify-content:space-between;gap:16px;">
-        <div style="flex-shrink:0">${logoHtml}<div style="font-size:8.5pt;color:#aaa;letter-spacing:0.1em;margin-top:3px;">${slogan.toUpperCase()}</div></div>
-        <div style="text-align:right">
-          <div style="font-size:13pt;font-weight:700;color:${hc};">${data.firma}</div>
-          <div style="font-size:8.5pt;color:#888;">${data.firmaAdresse}, ${data.firmaPlzOrt}</div>
-        </div>
+    // Design A: Header = Firmendaten links + Logo rechts (Swiss-Norm Bild-2-Layout)
+    headerHtml = `<div style="padding:2px 40px 2px;display:flex;align-items:flex-start;justify-content:space-between;">
+      <div style="flex:1;font-size:8pt;color:#555;line-height:1.5;">
+        <div style="font-weight:700;font-size:9pt;color:#222;">${data.firma}</div>
+        <div>${data.firmaAdresse}</div>
+        <div>${data.firmaPlzOrt}</div>
+        <div>${data.firmaTel}</div>
       </div>
-      <div style="height:3px;background:linear-gradient(90deg,${hc},${fc});margin:0 40px 0;border-radius:2px;"></div>`;
-    } else {
-      // Design A: Header = Firmendaten links + Logo rechts (Swiss-Norm Bild-2-Layout)
-      headerHtml = `<div style="padding:2px 40px 2px;display:flex;align-items:flex-start;justify-content:space-between;">
-        <div style="flex:1;font-size:8pt;color:#555;line-height:1.5;">
-          <div style="font-weight:700;font-size:9pt;color:#222;">${data.firma}</div>
-          <div>${data.firmaAdresse}</div>
-          <div>${data.firmaPlzOrt}</div>
-          <div>${data.firmaTel}</div>
-        </div>
-        <div style="flex-shrink:0;text-align:right;">
-          ${logoHtml}
-          ${slogan ? `<div style="font-size:7.5pt;color:#aaa;margin-top:2px;">${slogan}</div>` : ""}
-        </div>
+      <div style="flex-shrink:0;text-align:right;">
+        ${logoHtml}
+        ${slogan ? `<div style="font-size:7.5pt;color:#aaa;margin-top:2px;">${slogan}</div>` : ""}
       </div>
-      <div style="height:2px;background:${hc};margin:0 40px 0;"></div>`;
-    }
+    </div>
+    <div style="height:2px;background:${hc};margin:0 40px 0;"></div>`;
 
     // Positionen Tabelle
     const posHtml = data.positionen.map((p: any, i: number) => {
@@ -2120,15 +2096,7 @@ export async function registerRoutes(
     // Footer — farbiger Balken wie in der Vorschau
     // Seitennummer: statisch übergeben (CSS counter in Puppeteer unzuverlässig)
     // footerHtml wird mit Platzhalter ##PAGE## gebaut — beim Mergen ersetzen
-    const footerHtml = design === "E"
-      ? `<div>
-          <div style="height:2px;background:linear-gradient(90deg,${fc},${hc});margin:0 40px;border-radius:2px;"></div>
-          <div style="padding:8px 40px 14px;font-size:8pt;color:#999;font-style:italic;display:flex;justify-content:space-between;">
-            ${showContact ? `<div>${data.firma} · ${data.firmaTel} · ${data.firmaEmail}${data.firmaUid ? " · " + data.firmaUid : ""}</div>` : "<div></div>"}
-            ${showPageNum ? `<div style="font-size:8pt;"></div>` : ""}
-          </div>
-        </div>`
-      : `<div>
+    const footerHtml = `<div>
           <div style="background:${fc};color:${fcText};padding:6px 40px;font-size:8pt;display:flex;justify-content:space-between;align-items:center;-webkit-print-color-adjust:exact;print-color-adjust:exact;">
             ${showContact ? `<div>${data.firma} · ${data.firmaAdresse} · ${data.firmaPlzOrt} · ${data.firmaTel}${data.firmaUid ? " · " + data.firmaUid : ""}</div>` : "<div></div>"}
             <div style="font-size:8pt;opacity:0.85;" class="page-num-holder"></div>
@@ -2143,12 +2111,9 @@ export async function registerRoutes(
     const sloganLinesForHdr = slogan ? String(slogan).split("\n").filter((l: string) => l.length > 0) : [];
     const sloganExtraMm = sloganLinesForHdr.length > 1 ? (sloganLinesForHdr.length - 1) * 2.6 : 0;
     // Gemeinsame Höhen für @page-Margins (Header/Footer nicht überlappen)
-    const hdrH = (design === "B") ? (logoUrl ? Math.max(26, logoHmm + 12) : 20)
-               : (design === "C") ? (logoUrl ? Math.max(18, logoHmm + 8) : 10)
-               : (design === "E") ? (logoUrl ? Math.max(22, logoHmm + 10) : 14)
-               : (design === "G") ? (logoUrl ? Math.max(26, logoHmm + 12) : 18)
-               : (logoUrl ? Math.max(22, logoHmm + 10) + sloganExtraMm : 22); // Design A — Firma links + Logo frei positioniert (wächst mit Logo-Grösse + Slogan-Zeilen)
-    const ftrH = (design === "E") ? 16 : 12;
+    // Design A: Header waechst mit Logo-Groesse und mehrzeiligem Slogan mit.
+    const hdrH = logoUrl ? Math.max(22, logoHmm + 10) + sloganExtraMm : 22;
+    const ftrH = 12;
     const padMm = 10; // Seitenrand in mm
 
     // Swiss-Norm Empfänger-Position (wird später in aHtml genutzt)
@@ -2186,7 +2151,7 @@ export async function registerRoutes(
 
     // Für Design A: Titel ist bereits im Header — nicht nochmals im Body zeigen
     // titelImHeader: false = Titel+Meta immer im Content (Design A: Bild-2-Layout)
-    const titelImHeader = (design === "G"); // nur G hat Titel im Header
+    const titelImHeader = false;
 
     // Ansprechperson — Reihenfolge/Quelle steuerbar über Vorlagen-Feld ansprechperson_quelle
     // ("intern" | "extern" | "manuell"). Vorher war die Reihenfolge fest hartkodiert und
@@ -2238,7 +2203,7 @@ export async function registerRoutes(
     const docNrLine = data.nummer ? `${data.titel} Nr. ${data.nummer}` : "";
 
     // apBlockMaxWidth = 97mm (Design A: verhindert Überlappung mit Empfänger bei 108mm)
-    const _apMaxW = (design === "A" || design === "B" || design === "C" || design === "E") ? `max-width:${apBlockMaxWidth}mm;` : "";
+    const _apMaxW = `max-width:${apBlockMaxWidth}mm;`;
 
     const apBlock = apAktiv && ansprechperson
       ? `<div style="font-size:9pt;color:#444;margin-bottom:0;${_apMaxW}">
@@ -2264,73 +2229,7 @@ export async function registerRoutes(
     const ptTotal = (pt as any).total        || "Total";
 
 
-    // ─── Design G: Swiss Classic ─────────────────────────────────────────────
-    if (design === "G") {
-      // Design G: Swiss Classic
-      const gHeaderHtml = `<div style="padding:20px 40px 10px;border-top:2px solid ${hc};background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact;">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;${logoPos==="rechts"?"flex-direction:row-reverse;":""}">
-              <div style="flex-shrink:0">
-                ${logoHtml}
-                ${slogan ? `<div style="font-size:8pt;color:#888;margin-top:3px;">${slogan}</div>` : ""}
-              </div>
-              <div style="text-align:right;font-size:8.5pt;color:#555;line-height:1.6;">
-                <div style="font-weight:700;color:#222;">${data.firma}</div>
-                <div>${data.firmaAdresse} · ${data.firmaPlzOrt} · ${data.firmaTel}</div>
-              </div>
-            </div>
-            <div style="height:0.5px;background:#ccc;margin:10px 0 0;"></div>
-          </div>`;
-      const gHtml = `<!DOCTYPE html><html><head><meta charset="utf-8">
-      <meta name="pptr-show-page-num" content="${showPageNum ? "1" : "0"}">
-      <style>
-        ${sharedFixedCss}
-        th { background:#f5f5f5;color:#333;padding:8px 4px;text-align:left;font-size:8.5pt;border-bottom:1.5px solid #222; }
-        td { font-size:9pt; }
-        .intro,.schluss { font-size:9pt;color:#444;white-space:pre-line; }
-      </style></head>
-      <body style="position:relative;">
-        ${wmHtml}
-        <div class="pdf-header">${gHeaderHtml}</div>
-        <div class="pdf-footer">${footerHtml}</div>
-        <div style="margin-top:${Math.max(0, absenderTopMm - (hdrH + 4))}mm;min-height:25mm;overflow:hidden;">
-          <div style="float:right;width:90mm;text-align:right;font-size:10pt;color:#333;line-height:1.55;">
-            <div style="font-size:7.5pt;color:#999;margin-bottom:3px;white-space:nowrap;">${data.firma} · ${data.firmaAdresse} · ${data.firmaPlzOrt}</div>
-            <div style="font-weight:600;">${data.empfaenger}</div>
-            ${data.empfaengerStrasse ? `<div>${data.empfaengerStrasse}</div>` : ""}
-            ${data.empfaengerPlzOrt  ? `<div>${data.empfaengerPlzOrt}</div>` : ""}
-          </div>
-        </div>
-        <div class="pdf-content" style="padding:42mm ${pad}px ${ftrH+8}mm;">
-          <div style="font-size:8pt;color:#aaa;margin-bottom:3px;">${data.firma} · ${data.firmaAdresse} · ${data.firmaPlzOrt}</div>
-          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;">
-            <div style="font-size:15pt;font-weight:700;color:#111;">${data.titel} Nr. ${data.nummer}</div>
-            <div style="font-size:8.5pt;color:#555;text-align:right;line-height:1.6;">
-              <div><b style="color:#999;font-weight:400">Datum: </b>${data.datum}</div>
-              ${data.gueltigBis ? `<div><b style="color:#999;font-weight:400">Gültig bis: </b>${data.gueltigBis}</div>` : ""}
-              ${data.faelligDatum ? `<div><b style="color:#999;font-weight:400">Zahlbar bis: </b>${data.faelligDatum}</div>` : ""}
-            </div>
-          </div>
-          ${apBlock}
-          ${einl ? `<div class="intro" style="margin-bottom:12px;">${einl}</div>` : ""}
-          <table>
-            <thead><tr>
-              <th style="width:28px">${ptPos}</th><th>${ptBeschr}</th>
-              <th style="width:65px;text-align:right">${ptMenge}</th>
-              <th style="width:90px;text-align:right">${ptPreis}</th>
-              <th style="width:90px;text-align:right">${ptTotal}</th>
-            </tr></thead>
-            <tbody>${posHtml}</tbody>
-          </table>
-          ${totalsHtml}
-          ${schl ? `<div class="schluss" style="margin-top:14px;">${schl}</div>` : ""}
-          ${data.extraHtml || ""}
-        </div>
-      </body></html>`;
-      return gHtml;
-    }
-
-
-    // ── Design A (default) + Fallback für B/C/E ──
+    // ── Design A (einziges Layout) ──
     // Swiss-Norm SN 010130 Empfänger-Position (Fenstercouvert C5/C6):
     // Adressfenster: top=52mm vom Blattrand, left=100mm vom Blattrand
     // @page margin: top=(hdrH+4)mm, left=padMm=10mm
