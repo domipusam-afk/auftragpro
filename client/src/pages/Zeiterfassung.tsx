@@ -16,13 +16,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Clock, LogIn, LogOut, Plus, Trash2, Timer, Users, CalendarDays, ChevronLeft, ChevronRight, Briefcase, MapPin, Cpu
+  Clock, LogIn, LogOut, Plus, Trash2, Timer, Users, Briefcase, MapPin, Cpu
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import type { Auftrag } from "@shared/schema";
 import { STATUS_LABEL } from "@shared/schema";
 import { STATUS_BADGE } from "@/lib/format";
-import { cn } from "@/lib/utils";
 
 const OPEN_STATUSES = ["anfrage", "angebot", "bestaetigt", "in_arbeit", "qualitaet", "rechnung"];
 
@@ -69,11 +68,6 @@ function formatDauer(min: number) {
   return h > 0 ? `${h}h ${m}min` : `${m}min`;
 }
 
-function formatHours(min: number) {
-  const h = (min / 60).toFixed(2);
-  return `${h}h`;
-}
-
 // Stundensatz-Logik v38:
 // - Avor / Montage: fixer Ort-Satz aus stundensaetze (kein Personen-Satz)
 // - Werkstatt + Maschine: Grundsatz (stundensaetze.grundsatz) + Maschinen-Zuschlag (stundensaetze.satz)
@@ -100,26 +94,6 @@ function getOrtFixSatz(saetze: Stundensatz[], ort: string | null | undefined): n
   if (!ort || ort === "Werkstatt") return 0;
   const match = saetze.find((s) => s.ort === ort && !s.maschinenpark);
   return match ? Number(match.satz) : 0;
-}
-
-// Gesamtsatz berechnen:
-// Avor/Montage: fixer Ort-Satz
-// Werkstatt: Grundsatz (aus stundensaetze) + Maschinen-Zuschlag
-function getGesamtSatz(
-  saetze: Stundensatz[],
-  maName: string,
-  mitarbeiterListe: Mitarbeiter[],
-  ort: string | null | undefined,
-  maschine: string | null | undefined
-): number {
-  if (!ort) return 0;
-  if (ort === "Werkstatt") {
-    const grundsatz = getWerkstattGrundsatz(saetze, maschine);
-    const maschinenZuschlag = getMaschinenZuschlag(saetze, maschine);
-    return grundsatz + maschinenZuschlag;
-  }
-  // Avor / Montage: fixer Ort-Satz
-  return getOrtFixSatz(saetze, ort);
 }
 
 // Satz-Label für Anzeige (z.B. "CHF 80/h + CHF 20/h (Maschine) = CHF 100/h")
@@ -504,7 +478,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
       setStartZeit(""); setEndZeit(""); setBeschreibung(""); setOrt(""); setMaschine("");
-      toast({ title: "Zeit gespeichert ✓", description: `${maName} · ${datum} · ${startZeit}–${endZeit} (${dauerVorschau}). Siehe Liste unten und Reiter Auswertung.` });
+      toast({ title: "Zeit gespeichert ✓", description: `${maName} · ${datum} · ${startZeit}–${endZeit} (${dauerVorschau}). Siehe Liste unten.` });
     },
     onError: (err: any) => toast({ title: "Nicht gespeichert", description: fehlerText(err), variant: "destructive" }),
   });
@@ -721,165 +695,6 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
   );
 }
 
-// ─── Monatsauswertung ─────────────────────────────────────────────────────────
-function Monatsauswertung({ mitarbeiter, stundensaetze }: { mitarbeiter: Mitarbeiter[], stundensaetze: Stundensatz[] }) {
-  const now = new Date();
-  const [jahr, setJahr] = useState(now.getFullYear());
-  const [monat, setMonat] = useState(now.getMonth() + 1);
-  const [selectedMaId, setSelectedMaId] = useState<string>("alle");
-
-  const monatName = new Date(jahr, monat - 1, 1).toLocaleString("de-CH", { month: "long" });
-
-  const { data: eintraege = [], isLoading } = useQuery<Zeiteintrag[]>({
-    queryKey: ["/api/zeiteintraege/monatsauswertung", jahr, monat, selectedMaId],
-    queryFn: () => {
-      const params = new URLSearchParams({ jahr: String(jahr), monat: String(monat) });
-      if (selectedMaId !== "alle") {
-        const ma = mitarbeiter.find(m => m.id === selectedMaId);
-        if (ma) params.set("mitarbeiter_id", `${ma.vorname} ${ma.nachname}`);
-      }
-      return apiRequest("GET", `/api/zeiteintraege/monatsauswertung?${params}`).then((r) => r.json());
-    },
-  });
-
-  const prevMonth = () => { if (monat === 1) { setJahr(j => j - 1); setMonat(12); } else setMonat(m => m - 1); };
-  const nextMonth = () => { if (monat === 12) { setJahr(j => j + 1); setMonat(1); } else setMonat(m => m + 1); };
-
-  // Stunden je Mitarbeiter aggregieren
-  const byMa: Record<string, { name: string; tage: Set<string>; minuten: number; kosten: number; eintraege: Zeiteintrag[] }> = {};
-  for (const e of eintraege) {
-    const key = e.mitarbeiter || "unbekannt";
-    // Gesamtsatz = Mitarbeiter-Grundsatz + Maschinen-Zuschlag
-    const gesamtSatz = getGesamtSatz(stundensaetze, key, mitarbeiter, e.ort, e.maschinenpark);
-    if (!byMa[key]) byMa[key] = { name: key, tage: new Set(), minuten: 0, kosten: 0, eintraege: [] };
-    byMa[key].minuten += e.dauer_minuten || 0;
-    byMa[key].tage.add(e.datum);
-    byMa[key].kosten += ((e.dauer_minuten || 0) / 60) * gesamtSatz;
-    byMa[key].eintraege.push(e);
-  }
-
-  const rows = Object.entries(byMa).sort((a, b) => a[1].name.localeCompare(b[1].name));
-  const totalMin = rows.reduce((s, [, v]) => s + v.minuten, 0);
-  const totalKosten = rows.reduce((s, [, v]) => s + v.kosten, 0);
-
-  return (
-    <div className="space-y-4">
-      {/* Navigation */}
-      <Card className="p-4">
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-2">
-            <button onClick={prevMonth} className="p-1.5 rounded hover:bg-muted"><ChevronLeft className="h-4 w-4" /></button>
-            <span className="font-semibold text-base w-40 text-center">{monatName} {jahr}</span>
-            <button onClick={nextMonth} className="p-1.5 rounded hover:bg-muted"><ChevronRight className="h-4 w-4" /></button>
-          </div>
-          <div className="flex items-center gap-2">
-            <Label className="text-xs text-muted-foreground">Filter:</Label>
-            <Select value={selectedMaId} onValueChange={setSelectedMaId}>
-              <SelectTrigger className="w-48"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="alle">Alle Mitarbeiter</SelectItem>
-                {mitarbeiter.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>{m.vorname} {m.nachname}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-      </Card>
-
-      {/* Tabelle */}
-      {isLoading ? (
-        <Skeleton className="h-48 w-full" />
-      ) : rows.length === 0 ? (
-        <Card className="p-10 text-center text-muted-foreground text-sm">
-          Keine Zeiteinträge für {monatName} {jahr}.
-        </Card>
-      ) : (
-        <Card className="overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b text-xs uppercase text-muted-foreground" style={{ background: "hsl(var(--sidebar))", color: "hsl(var(--sidebar-foreground))" }}>
-                <th className="text-left p-3 font-medium">Mitarbeiter</th>
-                <th className="text-center p-3 font-medium">Arbeitstage</th>
-                <th className="text-right p-3 font-medium">Stunden</th>
-                <th className="text-right p-3 font-medium">Kosten (Ort-Satz)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(([key, v], i) => {
-                const h = Math.floor(v.minuten / 60);
-                const m = v.minuten % 60;
-                return (
-                  <tr key={key} className={cn("border-b last:border-0", i % 2 === 0 ? "bg-muted/30" : "")}>
-                    <td className="p-3 font-medium">{v.name}</td>
-                    <td className="p-3 text-center text-muted-foreground">{v.tage.size} Tage</td>
-                    <td className="p-3 text-right font-mono font-semibold" style={{ color: "hsl(var(--primary))" }}>
-                      {h}h {m}min
-                    </td>
-                    <td className="p-3 text-right text-muted-foreground">
-                      {v.kosten > 0 ? `CHF ${v.kosten.toFixed(2)}` : "—"}
-                    </td>
-                  </tr>
-                );
-              })}
-              <tr className="border-t font-bold" style={{ background: "hsl(var(--primary) / 0.08)" }}>
-                <td className="p-3">Total</td>
-                <td className="p-3 text-center">—</td>
-                <td className="p-3 text-right font-mono" style={{ color: "hsl(var(--primary))" }}>
-                  {Math.floor(totalMin / 60)}h {totalMin % 60}min
-                </td>
-                <td className="p-3 text-right">
-                  {totalKosten > 0 ? `CHF ${totalKosten.toFixed(2)}` : "—"}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </Card>
-      )}
-
-      {/* Detailliste */}
-      {rows.length > 0 && (
-        <Card className="p-5 space-y-3">
-          <p className="text-sm font-semibold">Einzel-Einträge {monatName} {jahr}</p>
-          <div className="space-y-2 max-h-72 overflow-y-auto">
-            {eintraege.map((e) => {
-              const gesamtSatzE = getGesamtSatz(stundensaetze, e.mitarbeiter || "", mitarbeiter, e.ort, e.maschinenpark);
-              const satzLabel = getSatzLabel(stundensaetze, e.mitarbeiter || "", mitarbeiter, e.ort, e.maschinenpark);
-              const kosten = ((e.dauer_minuten || 0) / 60) * gesamtSatzE;
-              return (
-                <div key={e.id} className="rounded-lg border bg-card p-2.5 text-xs space-y-1">
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <span className="font-semibold shrink-0">{e.mitarbeiter || "—"}</span>
-                    <span className="text-muted-foreground shrink-0">{e.datum}</span>
-                    <span className="bg-muted px-2 py-0.5 rounded shrink-0">{e.start_zeit} – {e.end_zeit || "läuft"}</span>
-                    {e.dauer_minuten > 0 && (
-                      <span className="font-bold shrink-0" style={{ color: "hsl(var(--primary))" }}>{formatDauer(e.dauer_minuten)}</span>
-                    )}
-                    {e.ort && (
-                      <span className="bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 px-2 py-0.5 rounded border border-blue-200 dark:border-blue-800 shrink-0">
-                        {ortLabel(e.ort, e.maschinenpark)}
-                      </span>
-                    )}
-                    {kosten > 0 && (
-                      <span className="ml-auto font-semibold" style={{ color: "hsl(var(--primary))" }}>CHF {kosten.toFixed(2)}</span>
-                    )}
-                  </div>
-                  {satzLabel && (
-                    <div className="text-muted-foreground pl-0.5 font-mono">{satzLabel}</div>
-                  )}
-                  {e.beschreibung && (
-                    <div className="text-muted-foreground truncate pl-0.5">{e.beschreibung}</div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </Card>
-      )}
-    </div>
-  );
-}
-
 // ─── Hauptseite ───────────────────────────────────────────────────────────────
 // ─── Mobile Quick-Strip ────────────────────────────────────────────────────────
 function MobileQuickStrip({
@@ -1038,7 +853,7 @@ export default function Zeiterfassung() {
         </div>
         <div>
           <h1 className="text-xl font-bold" style={{ fontFamily: "var(--font-display)" }}>Zeiterfassung</h1>
-          <p className="text-sm text-muted-foreground">Ein-/Ausstempeln &amp; Stundenauswertung</p>
+          <p className="text-sm text-muted-foreground">Ein-/Ausstempeln &amp; manuelle Buchung</p>
         </div>
       </div>
 
@@ -1056,15 +871,12 @@ export default function Zeiterfassung() {
         </Card>
       ) : (
         <Tabs defaultValue="stempeluhr">
-          <TabsList className="w-full grid grid-cols-3">
+          <TabsList className="w-full grid grid-cols-2">
             <TabsTrigger value="stempeluhr" className="flex flex-col sm:flex-row items-center gap-1 text-xs h-auto py-2">
               <LogIn className="h-3.5 w-3.5" /><span>Stempeluhr</span>
             </TabsTrigger>
             <TabsTrigger value="manuell" className="flex flex-col sm:flex-row items-center gap-1 text-xs h-auto py-2">
               <Plus className="h-3.5 w-3.5" /><span>Manuell</span>
-            </TabsTrigger>
-            <TabsTrigger value="auswertung" className="flex flex-col sm:flex-row items-center gap-1 text-xs h-auto py-2">
-              <CalendarDays className="h-3.5 w-3.5" /><span>Auswertung</span>
             </TabsTrigger>
           </TabsList>
 
@@ -1074,10 +886,6 @@ export default function Zeiterfassung() {
 
           <TabsContent value="manuell" className="mt-4">
             <ManuelleErfassung auftraege={auftraege} mitarbeiter={mitarbeiter} />
-          </TabsContent>
-
-          <TabsContent value="auswertung" className="mt-4">
-            <Monatsauswertung mitarbeiter={mitarbeiter} stundensaetze={stundensaetze} />
           </TabsContent>
         </Tabs>
       )}
