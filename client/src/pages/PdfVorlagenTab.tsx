@@ -349,36 +349,6 @@ function FileUploadField({ label, dataUrl, onUpload, onRemove, previewSize = 48 
   );
 }
 
-// ─── Design Card ─────────────────────────────────────────────────────────────
-
-interface DesignCardProps {
-  id: string;
-  title: string;
-  description: string;
-  selected: boolean;
-  onClick: () => void;
-  previewContent: React.ReactNode;
-}
-
-function DesignCard({ id, title, description, selected, onClick, previewContent }: DesignCardProps) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`w-full rounded-lg border-2 p-1.5 text-left transition-all cursor-pointer ${
-        selected ? "border-orange-500 bg-orange-50" : "border-gray-200 bg-white hover:border-gray-300"
-      }`}
-      style={{ borderColor: selected ? "#e8620a" : undefined }}
-    >
-      <div className="rounded overflow-hidden mb-1 bg-gray-50 border border-gray-100" style={{ height: 52 }}>
-        {previewContent}
-      </div>
-      <div className="font-semibold text-xs truncate" style={{ color: selected ? "#e8620a" : "#374151", fontSize: 10 }}>{id}: {title}</div>
-      <div className="leading-tight mt-0.5 truncate" style={{ fontSize: 9, color: "#9ca3af" }}>{description}</div>
-    </button>
-  );
-}
-
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function PdfVorlagenTab() {
@@ -516,125 +486,6 @@ export default function PdfVorlagenTab() {
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
   }, []);
 
-  // ─── Design preview mini content ─────────────────────
-  // WICHTIG: Nur Designs anbieten, die im echten PDF-Generator (buildPdfHtml,
-  // server/routes.ts) auch tatsächlich als eigenständiges Layout ankommen.
-  // "B" (Modern), "C" (Minimal) und "E" (Elegant) werden serverseitig aktuell
-  // NICHT eigenständig gerendert (der finale Rückgabepfad kennt nur "G" und
-  // einen "A"-Fallback für alles andere) — sie würden in der Auswahl etwas
-  // anderes zeigen als im echten PDF. Deshalb bewusst deaktiviert, bis sie
-  // als eigenes Feature nachgebaut werden. Nicht einfach löschen, damit die
-  // Definitionen für eine spätere Wiederaufnahme erhalten bleiben.
-  const allDesignPreviews = [
-    {
-      id: "A",
-      title: "Klassisch",
-      description: "Weisser BG, Trennlinie",
-      previewContent: (
-        <div style={{ padding: "4px 6px", height: "100%", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div style={{ width: 18, height: 10, background: vorlage.header_color, borderRadius: 2 }} />
-            <div style={{ fontSize: 7, color: "#666" }}>RECHNUNG</div>
-          </div>
-          <div style={{ borderBottom: `1.5px solid ${vorlage.header_color}`, margin: "2px 0" }} />
-          <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {[1, 2].map(i => <div key={i} style={{ height: 3, background: "#e5e7eb", borderRadius: 1, width: `${70 - i * 15}%` }} />)}
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: "B",
-      title: "Modern",
-      description: "Farbiger Header-Balken",
-      previewContent: (
-        <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
-          <div style={{ background: vorlage.header_color, color: "white", padding: "3px 6px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div style={{ width: 14, height: 8, background: "rgba(255,255,255,0.4)", borderRadius: 1 }} />
-            <div style={{ fontSize: 6.5, fontWeight: 700 }}>RECHNUNG</div>
-          </div>
-          <div style={{ padding: "3px 6px", display: "flex", flexDirection: "column", gap: 1.5, flex: 1 }}>
-            {[1, 2].map(i => <div key={i} style={{ height: 3, background: "#e5e7eb", borderRadius: 1, width: `${65 - i * 10}%` }} />)}
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: "C",
-      title: "Minimal",
-      description: "Nur kleines Logo",
-      previewContent: (
-        <div style={{ padding: "4px 6px", height: "100%", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-            <div style={{ fontSize: 8, fontWeight: 700, color: vorlage.header_color }}>SG</div>
-            <div style={{ fontSize: 6, color: "#aaa" }}>Firma AG</div>
-          </div>
-          <div style={{ borderTop: "1px solid #ddd", paddingTop: 2 }}>
-            <div style={{ fontSize: 7, fontWeight: 300, color: "#555", letterSpacing: 0.5 }}>RECHNUNG</div>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {[1, 2].map(i => <div key={i} style={{ height: 2.5, background: "#e5e7eb", borderRadius: 1, width: `${60 - i * 10}%` }} />)}
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: "E",
-      title: "Elegant",
-      description: "Goldene Akzentlinie",
-      previewContent: (
-        <div style={{ padding: "4px 6px", height: "100%", display: "flex", flexDirection: "column" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
-            <div style={{ fontSize: 8, fontWeight: 800, color: vorlage.header_color, letterSpacing: 1 }}>SG</div>
-            <div style={{ fontSize: 6, color: "#999", textAlign: "right" }}>
-              <div style={{ fontWeight: 600 }}>RECHNUNG</div>
-              <div>#2024-001</div>
-            </div>
-          </div>
-          <div style={{ height: 2, background: `linear-gradient(90deg, ${vorlage.header_color}, ${vorlage.footer_color})`, borderRadius: 1, marginBottom: 4 }} />
-          <div style={{ display: "flex", flexDirection: "column", gap: 1.5, flex: 1 }}>
-            {[1, 2, 3].map(i => <div key={i} style={{ height: 2.5, background: "#e5e7eb", borderRadius: 1, width: `${80 - i * 10}%` }} />)}
-          </div>
-          <div style={{ height: 1, background: `linear-gradient(90deg, ${vorlage.footer_color}, ${vorlage.header_color})`, borderRadius: 1, marginTop: 3 }} />
-        </div>
-      ),
-    },
-    {
-      id: "G",
-      title: "Swiss Classic",
-      description: "Schweizer Geschäftsbrief",
-      previewContent: (
-        <div style={{ padding: "4px 6px", height: "100%", display: "flex", flexDirection: "column", background: "white" }}>
-          <div style={{ borderTop: `2px solid ${vorlage.header_color}`, paddingTop: 3 }}>
-            <div style={{ fontSize: 6.5, color: "#333", fontWeight: 600 }}>{branding.firmenname}</div>
-            <div style={{ fontSize: 5.5, color: "#888" }}>Hefenhoferstr. 7 · 8580 Sommeri</div>
-          </div>
-          <div style={{ margin: "3px 0", borderBottom: "0.5px solid #ddd" }} />
-          <div style={{ fontSize: 7, color: "#555", marginBottom: 2 }}>
-            <div>Musterfirma AG, 8001 Zürich</div>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 2 }}>
-            <div style={{ fontSize: 8, fontWeight: 700, color: "#111" }}>RECHNUNG</div>
-            <div style={{ fontSize: 5.5, color: "#888" }}>15.04.2024</div>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {[1, 2].map(i => <div key={i} style={{ height: 2.5, background: "#e8e8e8", borderRadius: 1, width: `${65 - i * 10}%` }} />)}
-          </div>
-        </div>
-      ),
-    },
-    ];
-
-  // Aktiv anwählbar sind nur A und G (siehe Kommentar oben). Bereits gespeicherte
-  // ältere Vorlagen mit design B/C/E werden serverseitig ohnehin wie A behandelt;
-  // die Karte für die zuvor gewählte, jetzt deaktivierte Design-ID bleibt sichtbar
-  // (aber ausgegraut/nicht auswählbar), damit der Nutzer sieht, was aktuell gespeichert ist.
-  const designPreviews = allDesignPreviews.filter(dp => dp.id === "A" || dp.id === "G");
-  // Fallback wie im Backend (buildPdfHtml): jeder unbekannte/deaktivierte Design-Wert
-  // (z.B. altes "B"/"C"/"E" oder ein Fremdwert) wird wie "A" gerendert. Damit die
-  // Auswahl-Karten das widerspiegeln, gilt "A" auch in der UI als ausgewählt, sobald
-  // der gespeicherte Wert keiner aktiven Karte entspricht.
-  const effectiveSelectedDesign = designPreviews.some(dp => dp.id === vorlage.design) ? vorlage.design : "A";
 
   return (
     <div className="space-y-4">
@@ -686,25 +537,6 @@ export default function PdfVorlagenTab() {
 
             {istAussehen && (
 <>
-{/* 1. Design-Auswahl */}
-            <AccordionSection title="Design" defaultOpen={true}
-              icon={<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>}
-            >
-              <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
-                {designPreviews.map((dp) => (
-                  <DesignCard
-                    key={dp.id}
-                    id={dp.id}
-                    title={dp.title}
-                    description={dp.description}
-                    selected={effectiveSelectedDesign === dp.id}
-                    onClick={() => updateVorlage({ design: dp.id })}
-                    previewContent={dp.previewContent}
-                  />
-                ))}
-              </div>
-            </AccordionSection>
-
             {/* 2. Farben */}
             <AccordionSection title="Farben" defaultOpen={true}
               icon={<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 1 0 20"/><path d="M12 12 2 12"/></svg>}
@@ -731,14 +563,6 @@ export default function PdfVorlagenTab() {
                     className="w-full border border-gray-200 rounded-md px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-300 resize-y"
                   />
                   <p className="text-xs text-gray-400">Enter für Zeilenumbruch — der Slogan erscheint dann untereinander unter dem Logo.</p>
-                  <StyledSlider
-                    label="Slogan-Position horizontal"
-                    value={vorlage.slogan_offset_x ?? 0}
-                    min={0}
-                    max={100}
-                    step={5}
-                    onChange={(v) => updateVorlage({ slogan_offset_x: v })}
-                  />
                 </div>
               </div>
             </AccordionSection>
@@ -763,20 +587,29 @@ export default function PdfVorlagenTab() {
                     max={400}
                     onChange={(v) => updateVorlage({ logo_scale: v })}
                   />
-                  <StyledSlider
-                    label="Logo-Position horizontal"
-                    value={vorlage.logo_offset_x ?? 100}
-                    min={0}
-                    max={100}
-                    onChange={(v) => updateVorlage({ logo_offset_x: v })}
-                  />
-                  <StyledSlider
-                    label="Logo-Position vertikal"
-                    value={vorlage.logo_offset_y ?? 0}
-                    min={0}
-                    max={100}
-                    onChange={(v) => updateVorlage({ logo_offset_y: v })}
-                  />
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-gray-600">Logo-Position</Label>
+                    <div className="flex gap-1">
+                      {[{ l: "Links", x: 0 }, { l: "Mitte", x: 50 }, { l: "Rechts", x: 100 }].map(({ l, x }) => {
+                        const cur = vorlage.logo_offset_x ?? 100;
+                        const naechster = [0, 50, 100].reduce((best, c) => Math.abs(cur - c) < Math.abs(cur - best) ? c : best, 0);
+                        const ist = naechster === x;
+                        return (
+                          <button
+                            key={l}
+                            type="button"
+                            onClick={() => updateVorlage({ logo_offset_x: x, logo_offset_y: 0 })}
+                            className="flex-1 rounded border px-2 py-1.5 text-xs font-medium transition-colors"
+                            style={ist
+                              ? { background: "#6b4c2a", borderColor: "#6b4c2a", color: "#fff" }
+                              : { background: "#f3f4f6", borderColor: "#d1d5db", color: "#374151" }}
+                          >
+                            {l}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </>
               )}
             </AccordionSection>

@@ -1800,7 +1800,7 @@ export async function registerRoutes(
   // NICHT enthalten (bleiben pro Dokumentart): einleitung, schluss, zahlungsfrist,
   // mahngebuehr, positionstexte, fusstext, ansprechperson_* (inhaltliche Texte).
   const PDF_GEMEINSAME_FELDER = [
-    "design", "slogan", "slogan_offset_x", "header_color", "footer_color",
+    "slogan", "header_color", "footer_color",
     "logo_data_url", "logo_scale", "logo_pos", "logo_offset_x", "logo_offset_y",
     "watermark_data_url", "watermark_opacity", "watermark_size", "watermark_pos",
     "watermark_offset_x", "watermark_offset_y",
@@ -1901,7 +1901,10 @@ export async function registerRoutes(
     }
     const hc  = v.header_color   || data.farbePrimaer || "#44546a";
     const fc  = v.footer_color   || "#1a3a6b";
-    const design     = v.design       || "A";
+    // Vereinfachung: Es gibt nur noch Design A. Gespeicherte Werte B/C/E/G in der DB
+    // werden bewusst ignoriert (die alten Layouts bleiben als Code erhalten, sind aber
+    // nicht mehr waehlbar).
+    const design: string = "A";
     const logoScale  = v.logo_scale   || 100;
     const logoUrl    = v.logo_data_url || data.firmenlogo || null;
     const slogan     = v.slogan       || "";
@@ -1914,7 +1917,9 @@ export async function registerRoutes(
     // Freie horizontale Slogan-Position (0-100%), unabhängig vom Logo verschiebbar,
     // damit der Slogan exakt unter dem Logo (oder woanders) platziert werden kann.
     // Fallback: folgt der Logo-X-Position, falls (noch) nicht explizit gesetzt.
-    const sloganOffX = v.slogan_offset_x != null ? Number(v.slogan_offset_x) : logoOffX;
+    // Vereinfachung: Der Slogan steht immer direkt unter dem Logo (gleiche horizontale
+    // Position). Ein gespeicherter slogan_offset_x wird ignoriert.
+    const sloganOffX = logoOffX;
     const einl       = (v.einleitung !== undefined && v.einleitung !== null) ? v.einleitung : (data.einleitung || "");
     const schl       = (v.schluss !== undefined && v.schluss !== null) ? v.schluss : (data.schluss || "");
     // Bug-Fix: Skonto-/Zahlungstext im Fusstext ist in der DB-Vorlage statisch hinterlegt
