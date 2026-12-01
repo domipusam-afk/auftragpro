@@ -1836,6 +1836,11 @@ export async function registerRoutes(
     showTotals?: boolean;
     extraHtml?: string;
     extraHtmlFullWidth?: string;
+    // Eigene Tabelle (z.B. Stunden-/Lohnabrechnung): ersetzt die Rechnungs-Tabelle samt
+    // Summenblock. Ohne Angabe bleibt alles wie bei Rechnung/Offerte.
+    eigeneTabelleHtml?: string;
+    // true = keinen Standard-Schlusssatz ("Wir freuen uns auf Ihre Rueckmeldung") einfuegen
+    ohneStandardSchluss?: boolean;
     mahngebuehr?: number;
     ansprechpersonIntern?: string;
     ansprechpersonInternEmail?: string;
@@ -2353,7 +2358,7 @@ export async function registerRoutes(
         </div>
         ${einl ? `<div class="intro" style="margin-bottom:12px;">${einl}</div>` : ""}
         <!-- Positionen Tabelle -->
-        <table style="page-break-inside:auto;">
+        ${data.eigeneTabelleHtml ? data.eigeneTabelleHtml : `<table style="page-break-inside:auto;">
           <thead><tr>
             <th style="width:28px">${ptPos}</th><th>${ptBeschr}</th>
             <th style="width:65px;text-align:right">${ptMenge}</th>
@@ -2362,9 +2367,9 @@ export async function registerRoutes(
           </tr></thead>
           <tbody>${posHtml}</tbody>
         </table>
-        ${totalsHtml}
+        ${totalsHtml}`}
         <!-- Grussformel nach Positionen (immer nach der letzten Zeile) -->
-        ${schl ? `<div class="schluss" style="margin-top:20px;">${schl}</div>` : `<div style="margin-top:20px;font-size:9pt;color:#444;">Wir freuen uns auf Ihre Rückmeldung.<br><br>Mit freundlichen Grüssen<br><strong>${data.firma}</strong></div>`}
+        ${schl ? `<div class="schluss" style="margin-top:20px;">${schl}</div>` : (data.ohneStandardSchluss ? "" : `<div style="margin-top:20px;font-size:9pt;color:#444;">Wir freuen uns auf Ihre Rückmeldung.<br><br>Mit freundlichen Grüssen<br><strong>${data.firma}</strong></div>`)}
         ${data.extraHtml || ""}
       </div>
       ${data.extraHtmlFullWidth ? `<div style="font-family:Arial,Helvetica,sans-serif;">${data.extraHtmlFullWidth}</div>` : ""}
@@ -5640,6 +5645,71 @@ export async function registerRoutes(
   // ─── LOHNABRECHNUNG PDF ────────────────────────────────────────────────────
   // ═══════════════════════════════════════════════════════════════════════════
 
+  // Hilfen fuer Stunden-/Lohnabrechnung (eigene Tabellen statt Rechnungs-Tabelle)
+  const abrEsc = (x: unknown) => String(x ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const abrDatum = (d: unknown) => (d ? new Date(String(d) + "T00:00:00").toLocaleDateString("de-CH") : "-");
+  const abrZeit = (z: unknown) => String(z ?? "").slice(0, 5);
+  const abrStd = (min: number) => (min / 60).toFixed(2);
+
+  function baueStundenTabelleHtml(rows: any[], periodeStr: string, totalMin: number, totalStd: number): string {
+    // Einfache Tabelle: Datum, Mitarbeiter, Taetigkeit, Von-Bis, Stunden (keine Preise).
+      const zeilenHtml = rows.map((r: any) => `
+            <tr>
+              <td style="padding:6px 6px;border-bottom:1px solid #eee;white-space:nowrap;">${abrEsc(abrDatum(r.datum))}</td>
+              <td style="padding:6px 6px;border-bottom:1px solid #eee;">${abrEsc(r.mitarbeiter || "")}</td>
+              <td style="padding:6px 6px;border-bottom:1px solid #eee;">${abrEsc(String(r.beschreibung || "").slice(0, 80))}</td>
+              <td style="padding:6px 6px;border-bottom:1px solid #eee;white-space:nowrap;">${abrEsc(abrZeit(r.start_zeit))}${r.start_zeit || r.end_zeit ? " - " : ""}${abrEsc(abrZeit(r.end_zeit))}</td>
+              <td style="padding:6px 6px;border-bottom:1px solid #eee;text-align:right;white-space:nowrap;">${abrStd(r.dauer_minuten || 0)}</td>
+            </tr>`).join("");
+    return `
+        <div style="margin-top:6px;">
+          <div style="font-size:9pt;color:#555;margin-bottom:6px;">Zeitraum: <b style="color:#222;">${abrEsc(periodeStr)}</b></div>
+          <table style="width:100%;border-collapse:collapse;">
+            <thead><tr>
+              <th style="width:70px;">Datum</th><th style="width:110px;">Mitarbeiter</th><th>T&auml;tigkeit</th>
+              <th style="width:90px;">Von - Bis</th><th style="width:60px;text-align:right;">Std.</th>
+            </tr></thead>
+            <tbody>${zeilenHtml || `<tr><td colspan="5" style="padding:10px 6px;color:#888;">Keine Eintr&auml;ge im gew&auml;hlten Zeitraum.</td></tr>`}</tbody>
+            <tfoot><tr>
+              <td colspan="4" style="padding:8px 6px;border-top:2px solid #333;font-weight:700;">Total (${totalMin} Min.)</td>
+              <td style="padding:8px 6px;border-top:2px solid #333;font-weight:700;text-align:right;white-space:nowrap;">${totalStd.toFixed(2)}</td>
+            </tr></tfoot>
+          </table>
+        </div>`;
+  }
+
+  function baueLohnTabelleHtml(p: { rows: any[]; mName: string; jahr: unknown; totalStd: number; ansatz: number; bruttoLohn: number; inklDreizehnter: boolean; dreizehnterML: number; bruttoTotal: number; nettoLohn: number }): string {
+    const { rows, mName, jahr, totalStd, ansatz, bruttoLohn, inklDreizehnter, dreizehnterML, bruttoTotal, nettoLohn } = p;
+    // Kompakte Lohnuebersicht (eine Seite): Zeitraum, Stunden, Brutto, Abzuege, Netto.
+      const chf = (n: number) => `CHF ${n.toLocaleString("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const abzuege = [
+        { label: "AHV (5.3%)", betrag: bruttoTotal * 0.053 },
+        { label: "IV (1.4%)",  betrag: bruttoTotal * 0.014 },
+        { label: "EO (0.5%)",  betrag: bruttoTotal * 0.005 },
+        { label: "ALV (1.1%)", betrag: bruttoTotal * 0.011 },
+      ];
+      const zeile = (l: string, w: string, o: { fett?: boolean; grau?: boolean } = {}) =>
+        `<tr><td style="padding:5px 10px;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${l}</td><td style="padding:5px 10px;text-align:right;white-space:nowrap;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${w}</td></tr>`;
+      const abzugZeilen = abzuege.map((a) => zeile(`- ${abrEsc(a.label)}`, `- ${chf(a.betrag)}`, { grau: true })).join("");
+    return `
+        <div style="margin-top:6px;">
+          <div style="font-size:9pt;color:#555;margin-bottom:6px;">Abrechnungszeitraum: <b style="color:#222;">${abrEsc(mName)} ${abrEsc(jahr)}</b> &nbsp;·&nbsp; Arbeitstage mit Eintrag: <b style="color:#222;">${new Set(rows.map((r: any) => r.datum)).size}</b></div>
+          <table style="width:100%;border-collapse:collapse;font-size:9.5pt;">
+            <thead><tr><th style="text-align:left;padding:8px 10px;">Lohnposition</th><th style="text-align:right;padding:8px 10px;width:130px;">Betrag</th></tr></thead>
+            <tbody>
+              ${zeile("Geleistete Stunden", `${totalStd.toFixed(2)} Std.`)}
+              ${ansatz > 0 ? zeile("Stundenansatz", `${chf(ansatz)} / Std.`) : ""}
+              ${zeile("Bruttolohn", chf(bruttoLohn), { fett: ansatz > 0 })}
+              ${inklDreizehnter ? zeile("+ 13. Monatslohn (1/12)", chf(dreizehnterML)) + zeile("Brutto total", chf(bruttoTotal), { fett: true }) : ""}
+              ${abzugZeilen}
+              <tr><td colspan="2" style="padding:0;"><div style="border-top:1px solid #999;"></div></td></tr>
+              <tr style="background:#f3f0ec;"><td style="padding:9px 10px;font-weight:700;font-size:11pt;">Nettolohn</td><td style="padding:9px 10px;text-align:right;font-weight:700;font-size:11pt;white-space:nowrap;">${chf(nettoLohn)}</td></tr>
+            </tbody>
+          </table>
+          <div style="font-size:7.5pt;color:#888;margin-top:6px;">Die Abzuege sind Richtwerte (AHV/IV/EO/ALV). Weitere Abzuege wie BVG oder UVG sind nicht enthalten.</div>
+        </div>`;
+  }
+
   app.post("/api/lohnabrechnung/pdf", async (req, res) => {
     try {
       const identity = dashboardPreferenceIdentity(req);
@@ -5677,38 +5747,9 @@ export async function registerRoutes(
       const mName  = mNamen[Number(monat)-1] || String(monat);
       const datumStr = new Date().toLocaleDateString("de-CH", { day: "2-digit", month: "long", year: "numeric" });
 
-      // Zeiteintraege als Positionsliste aufbereiten
-      const positionen = rows.map((r: any) => ({
-        beschreibung: `${r.datum ? new Date(r.datum+"T00:00:00").toLocaleDateString("de-CH") : "-"}  ${(r.beschreibung||"").slice(0,40)}  ${r.start_zeit?.slice(0,5)||""}-${r.end_zeit?.slice(0,5)||""}`,
-        menge: ((r.dauer_minuten||0)/60),
-        einheit: "Std.",
-        einzelpreis: ansatz,
-        total: ((r.dauer_minuten||0)/60) * ansatz
-      }));
-
-      // Zusammenfassung als Extra-HTML
-      const abzuege = [
-        { label: "AHV (5.3%)", betrag: bruttoTotal * 0.053 },
-        { label: "IV (1.4%)",  betrag: bruttoTotal * 0.014 },
-        { label: "EO (0.5%)",  betrag: bruttoTotal * 0.005 },
-        { label: "ALV (1.1%)", betrag: bruttoTotal * 0.011 },
-      ];
-      const abzuegeHTML = abzuege.map(a =>
-        `<tr><td style="padding:2px 8px;color:#666;">- ${a.label}</td><td style="text-align:right;padding:2px 8px;color:#666;">CHF -${a.betrag.toFixed(2)}</td></tr>`
-      ).join("");
-
-      const extraHtml = `
-        <div style="margin-top:16px;border-top:1px solid #ddd;padding-top:12px;">
-          <table style="width:100%;font-size:9pt;border-collapse:collapse;margin-left:auto;max-width:280px;">
-            <tr><td style="padding:2px 8px;font-weight:600;">Total Stunden:</td><td style="text-align:right;padding:2px 8px;font-weight:600;">${totalStd.toFixed(2)} Std.</td></tr>
-            ${ansatz > 0 ? `<tr><td style="padding:2px 8px;">Stundenansatz:</td><td style="text-align:right;padding:2px 8px;">CHF ${ansatz.toFixed(2)}/Std.</td></tr>
-            <tr><td style="padding:2px 8px;">Bruttolohn:</td><td style="text-align:right;padding:2px 8px;">CHF ${bruttoLohn.toFixed(2)}</td></tr>
-            ${inklDreizehnter ? `<tr><td style="padding:2px 8px;">+ 13. ML (1/12):</td><td style="text-align:right;padding:2px 8px;">CHF ${dreizehnterML.toFixed(2)}</td></tr>
-            <tr><td style="padding:2px 8px;">= Brutto Total:</td><td style="text-align:right;padding:2px 8px;">CHF ${bruttoTotal.toFixed(2)}</td></tr>` : ""}
-            ${abzuegeHTML}
-            <tr style="border-top:1px solid #999;"><td style="padding:4px 8px;font-weight:700;font-size:10pt;">= Nettolohn:</td><td style="text-align:right;padding:4px 8px;font-weight:700;font-size:10pt;">CHF ${nettoLohn.toFixed(2)}</td></tr>` : ""}
-          </table>
-        </div>`;
+      const eigeneTabelleHtml = baueLohnTabelleHtml({
+        rows, mName: mName, jahr, totalStd, ansatz, bruttoLohn, inklDreizehnter, dreizehnterML, bruttoTotal, nettoLohn,
+      });
 
       const html = await buildPdfHtml("lohnabrechnung", {
         titel: "LOHNABRECHNUNG",
@@ -5725,13 +5766,14 @@ export async function registerRoutes(
         firmaTel:     sMap.telefon   || "",
         firmaEmail:   sMap.email     || "",
         firmaUid:     sMap.uid_nummer || "",
-        positionen,
+        positionen: [],
         subtotal: bruttoLohn,
         mwstPct: 0,
         mwstBetrag: 0,
         total: nettoLohn,
         showTotals: false,
-        extraHtml,
+        eigeneTabelleHtml,
+        ohneStandardSchluss: true,
       }, identity.tenantId);
 
       const pdfBuf = await renderRechnungPdfFromHtml(html);
@@ -5778,18 +5820,7 @@ export async function registerRoutes(
       const datumStr = new Date().toLocaleDateString("de-CH", { day: "2-digit", month: "long", year: "numeric" });
       const periodeStr = `${new Date(startDt).toLocaleDateString("de-CH")} - ${new Date(endDt).toLocaleDateString("de-CH")}`;
 
-      const positionen = rows.map((r: any) => ({
-        beschreibung: `${r.datum ? new Date(r.datum+"T00:00:00").toLocaleDateString("de-CH") : "-"}  ${r.mitarbeiter||""}  ${(r.beschreibung||"").slice(0,35)}`,
-        menge: ((r.dauer_minuten||0)/60),
-        einheit: "Std.",
-        einzelpreis: 0,
-        total: 0
-      }));
-
-      const extraHtml = `
-        <div style="margin-top:16px;border-top:1px solid #ddd;padding-top:12px;text-align:right;">
-          <span style="font-weight:700;font-size:10pt;">Total: ${totalStd.toFixed(2)} Stunden (${totalMin} Min.)</span>
-        </div>`;
+      const eigeneTabelleHtml = baueStundenTabelleHtml(rows, periodeStr, totalMin, totalStd);
 
       const html = await buildPdfHtml("stundenabrechnung", {
         titel: "STUNDENABRECHNUNG",
@@ -5806,10 +5837,11 @@ export async function registerRoutes(
         firmaTel:     sMap.telefon   || "",
         firmaEmail:   sMap.email     || "",
         firmaUid:     sMap.uid_nummer || "",
-        positionen,
+        positionen: [],
         subtotal: 0, mwstPct: 0, mwstBetrag: 0, total: 0,
         showTotals: false,
-        extraHtml,
+        eigeneTabelleHtml,
+        ohneStandardSchluss: true,
       }, identity.tenantId);
 
       const pdfBuf = await renderRechnungPdfFromHtml(html);
@@ -8286,6 +8318,27 @@ export async function registerRoutes(
           })
         : undefined;
 
+      // Stunden-/Lohnabrechnung: dieselben Tabellen wie im echten PDF, mit Beispieldaten.
+      let musterEigeneTabelle: string | undefined;
+      if (doc_typ === "stundenabrechnung" || doc_typ === "lohnabrechnung") {
+        const musterRows = [
+          { datum: "2026-07-01", mitarbeiter: "Max Muster", beschreibung: "Montage Gel\u00e4nder", start_zeit: "07:00:00", end_zeit: "12:00:00", dauer_minuten: 300 },
+          { datum: "2026-07-01", mitarbeiter: "Max Muster", beschreibung: "Werkstatt, Zuschnitt", start_zeit: "13:00:00", end_zeit: "16:30:00", dauer_minuten: 210 },
+          { datum: "2026-07-02", mitarbeiter: "Max Muster", beschreibung: "Montage Gartentor", start_zeit: "07:00:00", end_zeit: "16:00:00", dauer_minuten: 480 },
+        ];
+        const mMin = musterRows.reduce((a, r) => a + r.dauer_minuten, 0);
+        const mStd = mMin / 60;
+        if (doc_typ === "stundenabrechnung") {
+          musterEigeneTabelle = baueStundenTabelleHtml(musterRows, "01.07.2026 - 31.07.2026", mMin, mStd);
+        } else {
+          const ans = 35, brutto = mStd * ans, dreizehnter = brutto / 12, bTotal = brutto + dreizehnter;
+          musterEigeneTabelle = baueLohnTabelleHtml({
+            rows: musterRows, mName: "Juli", jahr: 2026, totalStd: mStd, ansatz: ans, bruttoLohn: brutto,
+            inklDreizehnter: true, dreizehnterML: dreizehnter, bruttoTotal: bTotal, nettoLohn: bTotal * 0.9,
+          });
+        }
+      }
+
       const html = await buildPdfHtml(doc_typ, {
         titel: docTitle,
         nummer: musterNummer,
@@ -8303,9 +8356,11 @@ export async function registerRoutes(
         ...(musterMahngebuehr !== undefined ? { mahngebuehr: musterMahngebuehr } : {}),
         total,
         einleitung: vorlage.einleitung || "Vielen Dank für Ihr Vertrauen.",
-        schluss: vorlage.schluss || "Mit freundlichen Grüssen\n" + firma,
+        // Stunden-/Lohnabrechnung: echte PDFs geben keinen Schluss mit, also auch die Vorschau nicht.
+        schluss: musterEigeneTabelle ? "" : (vorlage.schluss || "Mit freundlichen Grüssen\n" + firma),
         showTotals: showTotalsForDocTyp,
         ...(musterExtraHtml ? { extraHtml: musterExtraHtml } : {}),
+        ...(musterEigeneTabelle ? { eigeneTabelleHtml: musterEigeneTabelle, ohneStandardSchluss: true } : {}),
         kundenNr: "K260001",
         anrede: "Herr",
         ansprechpersonIntern: "Max Muster",
