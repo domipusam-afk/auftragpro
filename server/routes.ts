@@ -3062,6 +3062,15 @@ export async function registerRoutes(
 
   // ============= BANANA BUCHHALTUNG / Q3 EXPORT =============
   // Format: Banana Buchhaltung Schweiz (semicolon, Schweizer Dezimal mit Punkt)
+  // Bereinigt Freitext fuer eine CSV-Zelle: Zeilenumbrueche und Tabs werden zu
+  // Leerzeichen, mehrfache Leerzeichen zu einem, Semikolon wird zu Komma.
+  const csvText = (value: unknown): string =>
+    String(value ?? "")
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/;/g, ",")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+
   const handleQ3Export = async (
     res: Response,
     { query, tenantId }: ExportDownloadInput,
@@ -3155,7 +3164,7 @@ export async function registerRoutes(
         const datum  = r.erstellt
           ? new Date(r.erstellt).toLocaleDateString("de-CH", { day: "2-digit", month: "2-digit", year: "numeric" })
           : "";
-        const beschr = [auftrag.titel, auftrag.kunde].filter(Boolean).join(" / ").replace(/;/g, ",") || "Rechnung";
+        const beschr = csvText([auftrag.titel, auftrag.kunde].map(csvText).filter(Boolean).join(" / ")) || "Rechnung";
         // bezahlt_am ist ein reines Datum (YYYY-MM-DD) - als Text umformatieren, damit
         // keine Zeitzonenverschiebung entsteht. Leer, wenn die Rechnung noch offen ist.
         const bezahltMatch = typeof r.bezahlt_am === "string" ? r.bezahlt_am.match(/^(\d{4})-(\d{2})-(\d{2})/) : null;
@@ -3208,7 +3217,7 @@ export async function registerRoutes(
           const datum  = e.erstellt
             ? new Date(e.erstellt).toLocaleDateString("de-CH", { day: "2-digit", month: "2-digit", year: "numeric" })
             : "";
-          const beschr = (e.beschreibung || e.lieferant || "Eingangsrechnung").replace(/;/g, ",");
+          const beschr = csvText(e.beschreibung || e.lieferant) || "Eingangsrechnung";
           totalNettoEingang += netto;
           totalMwstEingang += mwst;
           totalBruttoEingang += brutto;
@@ -3230,7 +3239,7 @@ export async function registerRoutes(
         csvLines.push([`Total Eingangsrechnungen`, "", "", "", "", totalNettoEingang.toFixed(2), "", totalMwstEingang.toFixed(2), totalBruttoEingang.toFixed(2), "CHF", ""].join(sep));
       }
 
-      const csvContent = csvLines.join("\r\n");
+      const csvContent = csvLines.join("\r\n") + "\r\n";
       const filename = `Banana-Export_${datumVon}_${datumBis}.csv`;
 
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
