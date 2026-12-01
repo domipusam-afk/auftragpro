@@ -385,7 +385,12 @@ export default function PdfVorlagenTab() {
   const branding = useBranding();
   const { toast } = useToast();
 
-  const [activeDoc, setActiveDoc] = useState<string>("offerte");
+  const [activeDoc, setActiveDoc] = useState<string>("rechnung");
+  // "Aussehen (alle Dokumente)": bearbeitet die Leitvorlage "rechnung" (Logo, Farben,
+  // Wasserzeichen, Footer). Gilt fuer ALLE Dokumentarten. Die Dokumentart-Reiter
+  // zeigen nur noch die Texte.
+  const [aussehenModus, setAussehenModus] = useState<boolean>(true);
+  const istAussehen = aussehenModus;
   // Echte PDF-Vorschau: direktes PDF vom Backend (Puppeteer-gerendert), angezeigt via
   // Object-URL in einem <iframe> — der native Browser-PDF-Viewer übernimmt Mehrseiten-
   // Navigation (z.B. Rechnung: Seite 2 = QR-Zahlschein) selbst, keine eigene Paging-UI nötig.
@@ -464,56 +469,6 @@ export default function PdfVorlagenTab() {
 
   const handleSave = () => saveMutation.mutate(vorlage);
 
-  // Wasserzeichen auf alle anderen Dokumentarten uebernehmen.
-  // Es werden NUR die Wasserzeichen-Felder kopiert; alles andere der anderen
-  // Vorlagen (Logo, Farben, Texte ...) bleibt unveraendert. Gespeichert wird je
-  // Dokumentart ueber dieselbe Schnittstelle wie der normale Speichern-Knopf.
-  const WATERMARK_FELDER = [
-    "watermark_data_url", "watermark_opacity", "watermark_size",
-    "watermark_pos", "watermark_offset_x", "watermark_offset_y",
-  ] as const;
-  const wmAllMutation = useMutation({
-    mutationFn: async () => {
-      const quelle = vorlagen[activeDoc];
-      const ziele = DOC_TYPES.map((d) => d.key).filter((k) => k !== activeDoc);
-      const gespeichert: PdfVorlage[] = [];
-      for (const key of ziele) {
-        const basis = vorlagen[key] ?? DEFAULT_VORLAGE(key, branding.firmenname);
-        const neu: PdfVorlage = { ...basis };
-        WATERMARK_FELDER.forEach((f) => { (neu as any)[f] = (quelle as any)[f]; });
-        const res = await apiRequest("PUT", `/api/pdf-vorlagen/${key}`, neu);
-        if (!res.ok) throw new Error(`Speichern fehlgeschlagen: ${getDocTitle(key)}`);
-        gespeichert.push(neu);
-      }
-      // Auch die aktuelle Vorlage selbst speichern, damit alle gleich sind.
-      const res = await apiRequest("PUT", `/api/pdf-vorlagen/${activeDoc}`, quelle);
-      if (!res.ok) throw new Error(`Speichern fehlgeschlagen: ${getDocTitle(activeDoc)}`);
-      gespeichert.push(quelle);
-      return gespeichert;
-    },
-    onSuccess: (gespeichert) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/pdf-vorlagen"] });
-      setVorlagen((prev) => {
-        const next = { ...prev };
-        gespeichert.forEach((v) => { next[v.doc_typ] = v; });
-        return next;
-      });
-      setSavedVorlagen((prev) => {
-        const next = { ...prev };
-        gespeichert.forEach((v) => { next[v.doc_typ] = v; });
-        return next;
-      });
-      toast({ title: "Wasserzeichen übernommen ✓", description: "Alle Dokumentarten verwenden jetzt dieses Wasserzeichen." });
-    },
-    onError: (e: any) => {
-      toast({ title: "Fehler beim Übernehmen", description: e?.message || "Bitte versuchen Sie es erneut.", variant: "destructive" });
-    },
-  });
-  const handleWmAlle = () => {
-    if (window.confirm("Das Wasserzeichen (Bild, Grösse, Transparenz, Position) dieser Dokumentart wird in alle anderen Dokumentarten kopiert und sofort gespeichert. Logo, Farben und Texte bleiben unverändert. Fortfahren?")) {
-      wmAllMutation.mutate();
-    }
-  };
 
   // ─── Echte PDF-Vorschau: Debounced fetch vom Backend ────────────────
   const fetchPreview = useCallback((v: PdfVorlage, docTyp: string) => {
@@ -685,17 +640,30 @@ export default function PdfVorlagenTab() {
     <div className="space-y-4">
       {/* Tab navigation */}
       <div className="flex gap-1 flex-wrap border-b border-gray-200 pb-1">
+        <button
+          type="button"
+          onClick={() => { setAussehenModus(true); setActiveDoc("rechnung"); }}
+          className={`px-3 py-1.5 rounded-t-md text-sm font-medium transition-colors whitespace-nowrap ${
+            aussehenModus ? "text-white" : "text-gray-600 hover:text-gray-800 hover:bg-gray-100"
+          }`}
+          style={aussehenModus ? { background: "#6b4c2a" } : undefined}
+        >
+          <span className="flex items-center gap-1.5">
+            <FileText className="w-3.5 h-3.5" />
+            Aussehen (alle Dokumente)
+          </span>
+        </button>
         {DOC_TYPES.map(({ key, label }) => (
           <button
             key={key}
             type="button"
-            onClick={() => setActiveDoc(key)}
+            onClick={() => { setAussehenModus(false); setActiveDoc(key); }}
             className={`px-3 py-1.5 rounded-t-md text-sm font-medium transition-colors whitespace-nowrap ${
-              activeDoc === key
+              !aussehenModus && activeDoc === key
                 ? "text-white"
                 : "text-gray-600 hover:text-gray-800 hover:bg-gray-100"
             }`}
-            style={activeDoc === key ? { background: "#6b4c2a" } : undefined}
+            style={!aussehenModus && activeDoc === key ? { background: "#6b4c2a" } : undefined}
           >
             <span className="flex items-center gap-1.5">
               <FileText className="w-3.5 h-3.5" />
@@ -716,7 +684,9 @@ export default function PdfVorlagenTab() {
           {/* ─── Left: Config (Accordion-Sektionen) ────── */}
           <div className="space-y-0 max-h-[calc(100vh-240px)] overflow-y-auto pr-1">
 
-            {/* 1. Design-Auswahl */}
+            {istAussehen && (
+<>
+{/* 1. Design-Auswahl */}
             <AccordionSection title="Design" defaultOpen={true}
               icon={<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>}
             >
@@ -815,8 +785,12 @@ export default function PdfVorlagenTab() {
                 Dokumenttyp (Rechnung + Mahnung = rechts, alle anderen = links,
                 immer Schweizer Norm 55mm oben / 20mm links). Weniger Einstellungen,
                 weniger Fehlerquellen, immer richtig für Fensterumschläge. */}
+</>
+)}
 
-            {/* 5. Dokument-Texte */}
+            {!istAussehen && (
+<>
+{/* 5. Dokument-Texte */}
             <AccordionSection title="Texte" defaultOpen={false}
               icon={<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>}
             >
@@ -880,8 +854,12 @@ export default function PdfVorlagenTab() {
                 )}
               </div>
             </AccordionSection>
+</>
+)}
 
-            {/* 6. Wasserzeichen */}
+            {istAussehen && (
+<>
+{/* 6. Wasserzeichen */}
             <AccordionSection title="Wasserzeichen" defaultOpen={false}
               icon={<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>}
             >
@@ -984,19 +962,15 @@ export default function PdfVorlagenTab() {
                       <p className="text-[11px] text-gray-500">Horizontal: 0 % = links, 100 % = rechts. Vertikal: 0 % = oben, 100 % = unten.</p>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={handleWmAlle}
-                    disabled={wmAllMutation.isPending}
-                    className="w-full rounded border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
-                  >
-                    {wmAllMutation.isPending ? "Wird übernommen ..." : "Wasserzeichen auf alle Dokumentarten übernehmen"}
-                  </button>
                 </div>
               )}
             </AccordionSection>
+</>
+)}
 
-            {/* 7. Ansprechperson */}
+            {!istAussehen && (
+<>
+{/* 7. Ansprechperson */}
             <AccordionSection title="Ansprechperson" defaultOpen={false}
               icon={<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>}
             >
@@ -1091,8 +1065,12 @@ export default function PdfVorlagenTab() {
                 ))}
               </div>
             </AccordionSection>
+</>
+)}
 
-            {/* 9. Footer */}
+            {istAussehen && (
+<>
+{/* 9. Footer */}
             <AccordionSection title="Footer" defaultOpen={false}
               icon={<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>}
             >
@@ -1125,6 +1103,8 @@ export default function PdfVorlagenTab() {
                 </label>
               </div>
             </AccordionSection>
+</>
+)}
 
             {/* Spacer */}
             <div className="h-4" />

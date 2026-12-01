@@ -1796,6 +1796,17 @@ export async function registerRoutes(
   // ─── Zentraler PDF-HTML-Generator (nutzt pdf_vorlagen aus DB) ─────────────
   // ═══════════════════════════════════════════════════════════════════════════
 
+  // Felder, die fuer alle Dokumentarten gemeinsam aus der Leitvorlage "rechnung" kommen.
+  // NICHT enthalten (bleiben pro Dokumentart): einleitung, schluss, zahlungsfrist,
+  // mahngebuehr, positionstexte, fusstext, ansprechperson_* (inhaltliche Texte).
+  const PDF_GEMEINSAME_FELDER = [
+    "design", "slogan", "slogan_offset_x", "header_color", "footer_color",
+    "logo_data_url", "logo_scale", "logo_pos", "logo_offset_x", "logo_offset_y",
+    "watermark_data_url", "watermark_opacity", "watermark_size", "watermark_pos",
+    "watermark_offset_x", "watermark_offset_y",
+    "show_contact", "show_page_num",
+  ] as const;
+
   async function buildPdfHtml(docTyp: string, data: {
     titel: string;          // "OFFERTE", "RECHNUNG", etc.
     nummer: string;
@@ -1852,6 +1863,30 @@ export async function registerRoutes(
       if (!vd) console.error(`[PDF] Vorlage nach 3 Versuchen nicht gefunden (doc_typ=${docTyp})`);
     }
     const v = vd || {};
+    // ─── Gemeinsames Aussehen fuer ALLE Dokumentarten ──────────────────────
+    // Logo, Farben, Slogan, Fusstext, Wasserzeichen, Design usw. werden NUR EINMAL
+    // gepflegt: in der Vorlage "rechnung" (Leitvorlage). Pro Dokumentart bleiben
+    // nur die Texte (Einleitung, Schluss, Zahlungsfrist, Mahngebuehr).
+    // Bei der Live-Vorschau wird die gerade bearbeitete Vorlage direkt als
+    // Leitvorlage benutzt, damit Vorschau und echtes PDF zwingend gleich aussehen.
+    // Es werden KEINE Daten in der DB veraendert; die alten Werte der anderen
+    // Vorlagen bleiben nur ungenutzt liegen (jederzeit rueckgaengig machbar).
+    {
+      let leit: any = null;
+      if (vorlageOverride) {
+        leit = vorlageOverride;
+      } else if (docTyp === "rechnung") {
+        leit = v;
+      } else {
+        const { data: leitRow } = await supabase.from("pdf_vorlagen").select("*").eq("tenant_id", tenantId).eq("doc_typ", "rechnung").maybeSingle();
+        leit = leitRow;
+      }
+      if (leit && leit !== v) {
+        for (const f of PDF_GEMEINSAME_FELDER) {
+          if (leit[f] !== undefined) v[f] = leit[f];
+        }
+      }
+    }
     // Logo-Fallback: wenn aktuelle Vorlage kein Logo hat, hole es aus der Offerte-Vorlage
     if (!v.logo_data_url && docTyp !== "offerte") {
       const { data: offVorlage } = await supabase.from("pdf_vorlagen").select("logo_data_url,logo_scale,logo_pos,logo_offset_x,logo_offset_y").eq("tenant_id", tenantId).eq("doc_typ", "offerte").single();
@@ -2783,7 +2818,7 @@ export async function registerRoutes(
   ${(ibanMissing || qrIbanError) ? `<div style="background:#fff3cd;border:1px solid #ffc107;padding:6px 10px;margin-bottom:5mm;font-size:8pt;color:#856404;">&#9888; ${qrIbanError || "Bitte IBAN in Einstellungen hinterlegen."}</div>` : ""}
   <div style="display:flex;align-items:center;margin-bottom:3mm;">
     <div style="flex:1;border-top:1px dashed #000;"></div>
-    <div style="padding:0 2mm;font-size:11pt;line-height:1;">&#9986;</div>
+    <div style="padding:0 2mm;line-height:0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg></div>
   </div>
   <div style="display:flex;flex-wrap:nowrap;align-items:flex-start;width:200mm;max-width:100%;height:85mm;overflow:hidden;box-sizing:border-box;">
     <div style="width:62mm;min-width:62mm;max-width:62mm;flex:0 0 62mm;box-sizing:border-box;padding:0 4mm;border-right:1px solid #000;height:85mm;overflow:hidden;overflow-wrap:anywhere;display:flex;flex-direction:column;">
@@ -2822,7 +2857,7 @@ export async function registerRoutes(
     </div>
   </div>
   <div style="display:flex;align-items:center;margin-top:2mm;">
-    <div style="padding:0 2mm;font-size:11pt;line-height:1;">&#9986;</div>
+    <div style="padding:0 2mm;line-height:0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg></div>
     <div style="flex:1;border-top:1px dashed #000;"></div>
   </div>
 </div>`;
@@ -8243,6 +8278,20 @@ export async function registerRoutes(
         .from("pdf_vorlagen").select("*").eq("tenant_id", identity.tenantId).eq("doc_typ", doc_typ).maybeSingle();
 
       const previewVorlage = { ...(originalVorlage || {}), ...vorlage, doc_typ };
+
+      // Gemeinsames Aussehen: Wird NICHT die Leitvorlage "rechnung" selbst bearbeitet,
+      // kommt das Aussehen (Logo, Farben, Wasserzeichen ...) aus der gespeicherten
+      // Leitvorlage, genau wie beim echten PDF. Wird "rechnung" bearbeitet (Reiter
+      // "Aussehen"), gilt der noch ungespeicherte Stand aus dem Formular.
+      if (doc_typ !== "rechnung") {
+        const { data: leitRow } = await identity.client
+          .from("pdf_vorlagen").select("*").eq("tenant_id", identity.tenantId).eq("doc_typ", "rechnung").maybeSingle();
+        if (leitRow) {
+          for (const f of PDF_GEMEINSAME_FELDER) {
+            if ((leitRow as any)[f] !== undefined) (previewVorlage as any)[f] = (leitRow as any)[f];
+          }
+        }
+      }
 
       // ─── doc_typ-spezifische Muster-Konfiguration ────────────────────────
       // WICHTIG: Diese Werte MÜSSEN exakt widerspiegeln, was die jeweilige echte
