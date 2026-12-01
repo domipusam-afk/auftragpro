@@ -1950,24 +1950,25 @@ export async function registerRoutes(
       : `<span style="font-size:14pt;font-weight:700;color:${hc};">${data.firma.substring(0,2).toUpperCase()}</span>`;
 
     // Wasserzeichen
+    // Alle festen Positionen: Der Container bekommt die Bildbreite (wmSize %)
+    // selbst, damit "rechts" und "mitte" wirklich am Blattrand bzw. in der
+    // Blattmitte landen und nicht vom schrumpfenden Container abhaengen.
+    const wmW = `width:${wmSize}%`;
     const wmPosMap: Record<string,string> = {
-      "bottom":       "bottom:0;left:50%;transform:translateX(-50%)",
-      "bottom-left":  "bottom:0;left:0",
-      "bottom-right": "bottom:0;right:0",
-      "center":       "top:50%;left:50%;transform:translate(-50%,-50%)",
-      "top":          "top:0;left:50%;transform:translateX(-50%)",
+      "bottom":       `bottom:0;left:50%;${wmW};transform:translateX(-50%)`,
+      "bottom-left":  `bottom:0;left:0;${wmW}`,
+      "bottom-right": `bottom:0;right:0;${wmW}`,
+      "center":       `top:50%;left:50%;${wmW};transform:translate(-50%,-50%)`,
+      "top":          `top:0;left:50%;${wmW};transform:translateX(-50%)`,
       "full":         "top:0;left:0;width:100%;height:100%",
       // Frei: left/top in Prozent, transform schiebt das Bild um denselben Anteil
-      // seiner eigenen Groesse zurueck. So liegt es bei 0 % buendig am Rand und
-      // bei 100 % buendig am gegenueberliegenden Rand.
-      // Der Container bekommt hier die Bildbreite selbst (width), damit die
-      // Prozentbreite nicht vom schrumpfenden Container abhaengt (sonst Breite 0
-      // bei left:100 %).
-      "free":         `left:${wmOffX}%;top:${wmOffY}%;width:${wmSize}%;transform:translate(-${wmOffX}%,-${wmOffY}%)`,
+      // seiner eigenen Groesse zurueck (0 % = buendig am Rand, 100 % = buendig
+      // am gegenueberliegenden Rand).
+      "free":         `left:${wmOffX}%;top:${wmOffY}%;${wmW};transform:translate(-${wmOffX}%,-${wmOffY}%)`,
     };
     const wmStyle = wmPosMap[wmPos] || wmPosMap["bottom"];
     const wmHtml = wmUrl ? `<div style="position:absolute;${wmStyle};z-index:0;pointer-events:none;">
-      <img src="${wmUrl}" style="opacity:${wmOpacity};${wmPos==="full"?`width:100%;height:100%;object-fit:cover`:`${wmPos==="free"?"width:100%":`width:${wmSize}%`};max-width:none;object-fit:contain`};display:block;" /></div>` : "";
+      <img src="${wmUrl}" style="opacity:${wmOpacity};${wmPos==="full"?"width:100%;height:100%;object-fit:cover":"width:100%;object-fit:contain"};max-width:none;display:block;" /></div>` : "";
 
     // Meta-Zeilen (VOR headerHtml, da Design A metaHtml im Header braucht)
     const datumLabel = data.titel === "RECHNUNG" ? "Rechnungsdatum:" : data.titel === "OFFERTE" ? "Offertendatum:" : data.titel === "MAHNUNG" ? "Mahndatum:" : "Datum:";
