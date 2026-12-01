@@ -3136,7 +3136,8 @@ export async function registerRoutes(
       // Spaltenheader (Banana Buchhaltung Standard)
       csvLines.push([
         "Datum", "BelegNr", "Beschreibung", "Konto", "Gegenkonto",
-        "Betrag Netto CHF", "MwSt-Satz %", "MwSt-Betrag CHF", "Betrag Brutto CHF", "Waehrung"
+        "Betrag Netto CHF", "MwSt-Satz %", "MwSt-Betrag CHF", "Betrag Brutto CHF", "Waehrung",
+        "Zahlungsdatum"
       ].join(sep));
 
       // === AUSGANGSRECHNUNGEN ===
@@ -3155,6 +3156,10 @@ export async function registerRoutes(
           ? new Date(r.erstellt).toLocaleDateString("de-CH", { day: "2-digit", month: "2-digit", year: "numeric" })
           : "";
         const beschr = [auftrag.titel, auftrag.kunde].filter(Boolean).join(" / ").replace(/;/g, ",") || "Rechnung";
+        // bezahlt_am ist ein reines Datum (YYYY-MM-DD) - als Text umformatieren, damit
+        // keine Zeitzonenverschiebung entsteht. Leer, wenn die Rechnung noch offen ist.
+        const bezahltMatch = typeof r.bezahlt_am === "string" ? r.bezahlt_am.match(/^(\d{4})-(\d{2})-(\d{2})/) : null;
+        const zahlungsdatum = bezahltMatch ? `${bezahltMatch[3]}.${bezahltMatch[2]}.${bezahltMatch[1]}` : "";
         totalNettoAusgang += netto;
         totalMwstAusgang += mwst;
         totalBruttoAusgang += brutto;
@@ -3169,10 +3174,11 @@ export async function registerRoutes(
           `${mwstSatz.toFixed(1)}%`,
           mwst.toFixed(2),
           brutto.toFixed(2),
-          r.waehrung || "CHF"
+          r.waehrung || "CHF",
+          zahlungsdatum
         ].join(sep));
       }
-      csvLines.push([`Total Ausgangsrechnungen`, "", "", "", "", totalNettoAusgang.toFixed(2), "", totalMwstAusgang.toFixed(2), totalBruttoAusgang.toFixed(2), "CHF"].join(sep));
+      csvLines.push([`Total Ausgangsrechnungen`, "", "", "", "", totalNettoAusgang.toFixed(2), "", totalMwstAusgang.toFixed(2), totalBruttoAusgang.toFixed(2), "CHF", ""].join(sep));
 
       // === EINGANGSRECHNUNGEN ===
       const eingangQuery = supabase
@@ -3217,10 +3223,11 @@ export async function registerRoutes(
             `${mwstSatz.toFixed(1)}%`,
             mwst.toFixed(2),
             brutto.toFixed(2),
-            e.waehrung || "CHF"
+            e.waehrung || "CHF",
+            ""
           ].join(sep));
         }
-        csvLines.push([`Total Eingangsrechnungen`, "", "", "", "", totalNettoEingang.toFixed(2), "", totalMwstEingang.toFixed(2), totalBruttoEingang.toFixed(2), "CHF"].join(sep));
+        csvLines.push([`Total Eingangsrechnungen`, "", "", "", "", totalNettoEingang.toFixed(2), "", totalMwstEingang.toFixed(2), totalBruttoEingang.toFixed(2), "CHF", ""].join(sep));
       }
 
       const csvContent = csvLines.join("\r\n");
