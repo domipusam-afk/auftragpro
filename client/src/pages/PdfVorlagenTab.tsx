@@ -464,6 +464,57 @@ export default function PdfVorlagenTab() {
 
   const handleSave = () => saveMutation.mutate(vorlage);
 
+  // Wasserzeichen auf alle anderen Dokumentarten uebernehmen.
+  // Es werden NUR die Wasserzeichen-Felder kopiert; alles andere der anderen
+  // Vorlagen (Logo, Farben, Texte ...) bleibt unveraendert. Gespeichert wird je
+  // Dokumentart ueber dieselbe Schnittstelle wie der normale Speichern-Knopf.
+  const WATERMARK_FELDER = [
+    "watermark_data_url", "watermark_opacity", "watermark_size",
+    "watermark_pos", "watermark_offset_x", "watermark_offset_y",
+  ] as const;
+  const wmAllMutation = useMutation({
+    mutationFn: async () => {
+      const quelle = vorlagen[activeDoc];
+      const ziele = DOC_TYPES.map((d) => d.key).filter((k) => k !== activeDoc);
+      const gespeichert: PdfVorlage[] = [];
+      for (const key of ziele) {
+        const basis = vorlagen[key] ?? DEFAULT_VORLAGE(key, branding.firmenname);
+        const neu: PdfVorlage = { ...basis };
+        WATERMARK_FELDER.forEach((f) => { (neu as any)[f] = (quelle as any)[f]; });
+        const res = await apiRequest("PUT", `/api/pdf-vorlagen/${key}`, neu);
+        if (!res.ok) throw new Error(`Speichern fehlgeschlagen: ${getDocTitle(key)}`);
+        gespeichert.push(neu);
+      }
+      // Auch die aktuelle Vorlage selbst speichern, damit alle gleich sind.
+      const res = await apiRequest("PUT", `/api/pdf-vorlagen/${activeDoc}`, quelle);
+      if (!res.ok) throw new Error(`Speichern fehlgeschlagen: ${getDocTitle(activeDoc)}`);
+      gespeichert.push(quelle);
+      return gespeichert;
+    },
+    onSuccess: (gespeichert) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/pdf-vorlagen"] });
+      setVorlagen((prev) => {
+        const next = { ...prev };
+        gespeichert.forEach((v) => { next[v.doc_typ] = v; });
+        return next;
+      });
+      setSavedVorlagen((prev) => {
+        const next = { ...prev };
+        gespeichert.forEach((v) => { next[v.doc_typ] = v; });
+        return next;
+      });
+      toast({ title: "Wasserzeichen übernommen ✓", description: "Alle Dokumentarten verwenden jetzt dieses Wasserzeichen." });
+    },
+    onError: (e: any) => {
+      toast({ title: "Fehler beim Übernehmen", description: e?.message || "Bitte versuchen Sie es erneut.", variant: "destructive" });
+    },
+  });
+  const handleWmAlle = () => {
+    if (window.confirm("Das Wasserzeichen (Bild, Grösse, Transparenz, Position) dieser Dokumentart wird in alle anderen Dokumentarten kopiert und sofort gespeichert. Logo, Farben und Texte bleiben unverändert. Fortfahren?")) {
+      wmAllMutation.mutate();
+    }
+  };
+
   // ─── Echte PDF-Vorschau: Debounced fetch vom Backend ────────────────
   const fetchPreview = useCallback((v: PdfVorlage, docTyp: string) => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -933,6 +984,14 @@ export default function PdfVorlagenTab() {
                       <p className="text-[11px] text-gray-500">Horizontal: 0 % = links, 100 % = rechts. Vertikal: 0 % = oben, 100 % = unten.</p>
                     </div>
                   )}
+                  <button
+                    type="button"
+                    onClick={handleWmAlle}
+                    disabled={wmAllMutation.isPending}
+                    className="w-full rounded border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+                  >
+                    {wmAllMutation.isPending ? "Wird übernommen ..." : "Wasserzeichen auf alle Dokumentarten übernehmen"}
+                  </button>
                 </div>
               )}
             </AccordionSection>
