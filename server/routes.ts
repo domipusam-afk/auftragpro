@@ -2768,8 +2768,8 @@ export async function registerRoutes(
     <div style="flex:1;border-top:1px dashed #000;"></div>
     <div style="padding:0 2mm;font-size:11pt;line-height:1;">&#9986;</div>
   </div>
-  <div style="display:flex;align-items:flex-start;width:100%;min-height:85mm;">
-    <div style="width:62mm;flex-shrink:0;padding:0 4mm;border-right:1px solid #000;min-height:85mm;display:flex;flex-direction:column;">
+  <div style="display:flex;flex-wrap:nowrap;align-items:flex-start;width:200mm;max-width:100%;height:85mm;overflow:hidden;box-sizing:border-box;">
+    <div style="width:62mm;min-width:62mm;max-width:62mm;flex:0 0 62mm;box-sizing:border-box;padding:0 4mm;border-right:1px solid #000;height:85mm;overflow:hidden;overflow-wrap:anywhere;display:flex;flex-direction:column;">
       <div style="font-size:11pt;font-weight:700;margin-bottom:4mm;">Empfangsschein</div>
       <div style="font-size:6pt;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;">Konto / Zahlbar an</div>
       <div style="font-size:8pt;line-height:1.35;margin-bottom:3mm;">${ibanFormatted}<br>${firmaName}<br>${firmaAdr}<br>${firmaPlz} ${firmaOrt}</div>
@@ -2783,7 +2783,7 @@ export async function registerRoutes(
         <div style="font-size:6pt;font-weight:700;text-transform:uppercase;text-align:right;margin-top:6mm;">Annahmestelle</div>
       </div>
     </div>
-    <div style="width:51mm;flex-shrink:0;padding:0 5mm;box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;">
+    <div style="width:51mm;min-width:51mm;max-width:51mm;flex:0 0 51mm;box-sizing:border-box;padding:0 2.5mm 0 5mm;height:85mm;overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;">
       <div style="font-size:11pt;font-weight:700;margin-bottom:4mm;">Zahlteil</div>
       ${qrCodeSvg ? `<div style="width:46mm;height:46mm;margin-bottom:4mm;flex-shrink:0;">${qrCodeSvg}</div>` : `<div style="width:46mm;height:46mm;border:1.5px dashed #bbb;display:flex;align-items:center;justify-content:center;font-size:7pt;color:#999;text-align:center;margin-bottom:4mm;flex-shrink:0;">QR-Code<br>IBAN prüfen</div>`}
       <div style="display:flex;gap:8mm;align-items:flex-end;">
@@ -2791,7 +2791,7 @@ export async function registerRoutes(
         <div><div style="font-size:6pt;font-weight:700;text-transform:uppercase;">Betrag</div><div style="font-size:11pt;font-weight:700;">${betragFormatted}</div></div>
       </div>
     </div>
-    <div style="flex:1;min-width:0;padding:0 4mm;display:flex;flex-direction:column;gap:4mm;">
+    <div style="width:87mm;min-width:87mm;max-width:87mm;flex:0 0 87mm;box-sizing:border-box;padding:0 5mm 0 4mm;height:85mm;overflow:hidden;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:3mm;">
       <div>
         <div style="font-size:6pt;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:1mm;">Konto / Zahlbar an</div>
         <div style="font-size:8.5pt;line-height:1.4;">${ibanFormatted}<br>${firmaName}<br>${firmaAdr}<br>${firmaPlz} ${firmaOrt}</div>
