@@ -148,6 +148,17 @@ function ortLabel(ort?: string | null, maschine?: string | null): string {
   return ort;
 }
 
+// Heutiges Datum in Schweizer Zeit (YYYY-MM-DD), nicht UTC
+function heuteCH(): string {
+  return new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
+}
+
+// Aus Fehlern des Servers die verständliche Meldung holen
+function fehlerText(err: any): string {
+  const m = String(err?.message || "");
+  return m.replace(/^\d{3}:\s*/, "") || "Unbekannter Fehler";
+}
+
 // Hilfsfunktion: Stempelzeit korrekt als lokale Zeit parsen (kein UTC-Bug)
 function parseStempelStart(datum: string, start_zeit: string): Date {
   const timeStr = start_zeit.split(":").length === 3 ? start_zeit : `${start_zeit}:00`;
@@ -247,7 +258,7 @@ function StempeluhrWidget({ mitarbeiter, auftraege, stundensaetze }: { mitarbeit
       }
       toast({ title: "Eingestempelt ✓", description: `${maName} — ${new Date().toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} Uhr` });
     },
-    onError: () => toast({ title: "Fehler beim Einstempeln", variant: "destructive" }),
+    onError: (err: any) => { refetchStempel(); toast({ title: "Einstempeln nicht möglich", description: fehlerText(err), variant: "destructive" }); },
   });
 
   const ausMutation = useMutation({
@@ -260,7 +271,7 @@ function StempeluhrWidget({ mitarbeiter, auftraege, stundensaetze }: { mitarbeit
       queryClient.invalidateQueries({ queryKey: ["/api/auftraege"] });
       toast({ title: "Ausgestempelt ✓", description: "Arbeitszeit wurde gespeichert." });
     },
-    onError: () => toast({ title: "Fehler beim Ausstempeln", variant: "destructive" }),
+    onError: (err: any) => { refetchStempel(); toast({ title: "Ausstempeln nicht möglich", description: fehlerText(err), variant: "destructive" }); },
   });
 
   // Timer: korrekte lokale Zeitberechnung
@@ -455,7 +466,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
   const [selectedAuftragId, setSelectedAuftragId] = useState<string>("");
   const [selectedMaId, setSelectedMaId] = useState<string>("");
   const [beschreibung, setBeschreibung] = useState("");
-  const [datum, setDatum] = useState(new Date().toISOString().slice(0, 10));
+  const [datum, setDatum] = useState(heuteCH());
   const [startZeit, setStartZeit] = useState("");
   const [endZeit, setEndZeit] = useState("");
   const [ort, setOrt] = useState<string>("");
@@ -470,10 +481,10 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
   }
 
   const selectedMa = mitarbeiter.find((m) => m.id === selectedMaId);
+  const maName = selectedMa ? `${selectedMa.vorname} ${selectedMa.nachname}` : "";
 
   const addMutation = useMutation({
     mutationFn: () => {
-      const maName = selectedMa ? `${selectedMa.vorname} ${selectedMa.nachname}` : "";
       const payload = {
         mitarbeiter: maName,
         beschreibung,
@@ -493,9 +504,9 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
       setStartZeit(""); setEndZeit(""); setBeschreibung(""); setOrt(""); setMaschine("");
-      toast({ title: "Zeit erfasst ✓" });
+      toast({ title: "Zeit gespeichert ✓", description: `${maName} · ${datum} · ${startZeit}–${endZeit} (${dauerVorschau}). Siehe Liste unten und Reiter Auswertung.` });
     },
-    onError: (err: any) => toast({ title: "Fehler beim Speichern", description: err?.message || "", variant: "destructive" }),
+    onError: (err: any) => toast({ title: "Nicht gespeichert", description: fehlerText(err), variant: "destructive" }),
   });
 
   const { data: eintraege = [] } = useQuery<Zeiteintrag[]>({
@@ -512,6 +523,24 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
       queryClient.invalidateQueries({ queryKey: ["/api/auftraege", selectedAuftragId, "zeit"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
+    },
+  });
+
+  // Zuletzt erfasste Zeiten (alle Mitarbeiter, neueste zuerst) – damit man sofort sieht, wohin die Buchung ging
+  const { data: alleEintraege = [] } = useQuery<Zeiteintrag[]>({
+    queryKey: ["/api/zeiteintraege"],
+    queryFn: () => apiRequest("GET", "/api/zeiteintraege").then((r) => r.json()),
+  });
+  const letzte = [...alleEintraege]
+    .filter((e) => e.end_zeit)
+    .sort((a, b) => (b.datum + (b.start_zeit || "")).localeCompare(a.datum + (a.start_zeit || "")))
+    .slice(0, 8);
+  const delLetzte = useMutation({
+    mutationFn: (zid: string) => apiRequest("DELETE", `/api/auftraege/x/zeit/${zid}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/auftraege", selectedAuftragId, "zeit"] });
     },
   });
 
@@ -596,10 +625,49 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
         >
           <Plus className="w-4 h-4 mr-2" />Zeit speichern
         </Button>
-        {!canSave && selectedMaId && startZeit && endZeit && (
+        {!canSave && (
           <p className="text-xs text-amber-600 text-center">
-            {!ort ? "⚠ Ort fehlt" : "⚠ Maschinenpark fehlt"}
+            {!selectedMaId ? "⚠ Bitte Mitarbeiter wählen"
+              : !startZeit ? "⚠ Bitte Startzeit eingeben"
+              : !endZeit ? "⚠ Bitte Endzeit eingeben"
+              : !dauerVorschau ? "⚠ Die Endzeit muss nach der Startzeit liegen"
+              : !ort ? "⚠ Bitte Ort wählen"
+              : "⚠ Bitte Maschinenpark wählen"}
           </p>
+        )}
+      </Card>
+
+      {/* Zuletzt erfasste Zeiten */}
+      <Card className="p-5 space-y-3">
+        <p className="text-sm font-semibold">Zuletzt erfasst</p>
+        {letzte.length === 0 ? (
+          <p className="text-sm text-muted-foreground text-center py-4">Noch keine Zeiteinträge.</p>
+        ) : (
+          <div className="space-y-2">
+            {letzte.map((e) => (
+              <div key={e.id} className="flex items-center justify-between gap-3 rounded-lg border bg-card p-3">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-semibold">{e.mitarbeiter || "—"}</span>
+                    <span className="text-xs text-muted-foreground">{e.datum}</span>
+                    <span className="text-xs bg-muted px-2 py-0.5 rounded">{(e.start_zeit || "").slice(0, 5)} – {(e.end_zeit || "").slice(0, 5)}</span>
+                    {e.dauer_minuten > 0 && (
+                      <span className="text-xs font-bold px-2 py-0.5 rounded" style={{ color: "hsl(var(--primary))", background: "hsl(var(--primary) / 0.1)" }}>
+                        {formatDauer(e.dauer_minuten)}
+                      </span>
+                    )}
+                    {e.ort && <span className="text-xs text-muted-foreground">{ortLabel(e.ort, e.maschinenpark)}</span>}
+                  </div>
+                  {e.beschreibung && e.beschreibung !== "Tagesarbeitszeit" && (
+                    <p className="text-xs text-muted-foreground mt-1 truncate">{e.beschreibung}</p>
+                  )}
+                </div>
+                <button onClick={() => delLetzte.mutate(e.id)} className="text-muted-foreground hover:text-destructive shrink-0" title="Eintrag löschen">
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
         )}
       </Card>
 
@@ -832,7 +900,7 @@ function MobileQuickStrip({
   const maName = selectedMa ? `${selectedMa.vorname} ${selectedMa.nachname}` : "";
 
   const { data: aktiverStempel, refetch } = useQuery<Zeiteintrag | null>({
-    queryKey: ["/api/stempel/aktiv/quick", maName],
+    queryKey: ["/api/stempel/aktiv", maName],
     queryFn: () =>
       maName
         ? apiRequest("GET", `/api/stempel/aktiv?mitarbeiter_name=${encodeURIComponent(maName)}`).then((r) => r.json())
@@ -855,6 +923,7 @@ function MobileQuickStrip({
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
       toast({ title: "✓ Eingestempelt", description: `${maName} · ${new Date().toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" })} Uhr` });
     },
+    onError: (err: any) => toast({ title: "Einstempeln nicht möglich", description: fehlerText(err), variant: "destructive" }),
   });
 
   const ausMut = useMutation({
@@ -863,8 +932,10 @@ function MobileQuickStrip({
     onSuccess: () => {
       refetch();
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
       toast({ title: "✓ Ausgestempelt", description: `${maName} · ${new Date().toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" })} Uhr` });
     },
+    onError: (err: any) => { refetch(); toast({ title: "Ausstempeln nicht möglich", description: fehlerText(err), variant: "destructive" }); },
   });
 
   const isActive = !!(aktiverStempel && aktiverStempel.id && !aktiverStempel.end_zeit);

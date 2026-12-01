@@ -3323,6 +3323,20 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Hilfen Zeiterfassung ────────────────────────────────────────────────────
+  const zeitSekunden = (t: string) => { const p = String(t || "").split(":").map(Number); return (p[0] || 0) * 3600 + (p[1] || 0) * 60 + (p[2] || 0); };
+  const istGueltigeZeit = (t: unknown) => typeof t === "string" && /^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(t.trim());
+  const istGueltigesDatum = (d: unknown) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(new Date(d + "T00:00:00Z").getTime());
+  // Prueft die Eingaben einer manuell gebuchten Zeit. Gibt eine klare deutsche Meldung zurueck oder null.
+  const pruefeManuelleZeit = (b: any): string | null => {
+    if (!b.mitarbeiter || !String(b.mitarbeiter).trim()) return "Bitte einen Mitarbeiter wählen.";
+    if (!istGueltigesDatum(b.datum)) return "Bitte ein gültiges Datum angeben.";
+    if (!istGueltigeZeit(b.start_zeit)) return "Bitte eine gültige Startzeit angeben.";
+    if (!istGueltigeZeit(b.end_zeit)) return "Bitte eine gültige Endzeit angeben.";
+    if (zeitSekunden(b.end_zeit) <= zeitSekunden(b.start_zeit)) return "Die Endzeit muss nach der Startzeit liegen.";
+    return null;
+  };
+
   // ─── Zeiterfassung ────────────────────────────────────────────────────────
   app.get("/api/auftraege/:id/zeit", async (req, res) => {
     try {
@@ -3343,14 +3357,9 @@ export async function registerRoutes(
     try {
       const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
       const { mitarbeiter, beschreibung, datum, start_zeit, end_zeit, ort, maschinenpark } = req.body;
-      // Dauer berechnen
-      let dauer_minuten = 0;
-      if (start_zeit && end_zeit) {
-        const [sh, sm] = start_zeit.split(":").map(Number);
-        const [eh, em] = end_zeit.split(":").map(Number);
-        dauer_minuten = (eh * 60 + em) - (sh * 60 + sm);
-        if (dauer_minuten < 0) dauer_minuten = 0;
-      }
+      const fehler = pruefeManuelleZeit(req.body);
+      if (fehler) return res.status(400).json({ message: fehler });
+      const dauer_minuten = Math.max(0, Math.round((zeitSekunden(end_zeit) - zeitSekunden(start_zeit)) / 60));
       const eintrag = {
         id: uid(),
         auftrag_id: req.params.id,
@@ -3377,10 +3386,10 @@ export async function registerRoutes(
 
   app.delete("/api/auftraege/:id/zeit/:zid", async (req, res) => {
     try {
-      const { error } = await supabase
-        .from("zeiteintraege")
-        .delete()
-        .eq("id", req.params.zid);
+      const identity = dashboardPreferenceIdentity(req);
+      let q = supabase.from("zeiteintraege").delete().eq("id", req.params.zid);
+      if (identity?.tenantId) q = q.eq("tenant_id", identity.tenantId);
+      const { error } = await q;
       if (error) throw error;
       res.json({ ok: true });
     } catch (e) {
@@ -3873,6 +3882,9 @@ export async function registerRoutes(
   app.post("/api/stempel/ein", async (req, res) => {
     try {
       const { mitarbeiter_id, mitarbeiter_name, auftrag_id, beschreibung, ort, maschinenpark } = req.body;
+      if (!mitarbeiter_name || !String(mitarbeiter_name).trim()) return res.status(400).json({ message: "Bitte einen Mitarbeiter wählen." });
+      const { data: bereitsOffen } = await supabase.from("zeiteintraege").select("id").eq("mitarbeiter", mitarbeiter_name).is("end_zeit", null).limit(1).maybeSingle();
+      if (bereitsOffen) return res.status(409).json({ message: "Dieser Mitarbeiter ist bereits eingestempelt." });
       const now = new Date();
       // Datum und Uhrzeit in Europe/Zurich (Schweiz) — verhindert UTC-Offset-Fehler
       const datum = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" }); // "2026-05-13"
@@ -3898,22 +3910,27 @@ export async function registerRoutes(
   // POST Ausstempeln
   app.post("/api/stempel/aus", async (req, res) => {
     try {
-      const { eintrag_id } = req.body;
+      const { eintrag_id, mitarbeiter_name } = req.body || {};
       const now = new Date();
       const end_zeit = now.toLocaleTimeString("de-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-      const { data: existing } = await supabase
-        .from("zeiteintraege").select("*").eq("id", eintrag_id).single();
+      // Entweder ueber die Eintrags-ID oder (Schnell-Stempeluhr) ueber den Namen den offenen Eintrag finden
+      let q = supabase.from("zeiteintraege").select("*").is("end_zeit", null);
+      if (eintrag_id) q = q.eq("id", eintrag_id);
+      else if (mitarbeiter_name) q = q.eq("mitarbeiter", mitarbeiter_name).order("datum", { ascending: false });
+      else return res.status(400).json({ message: "Eintrag oder Mitarbeiter fehlt." });
+      const { data: existing } = await q.limit(1).maybeSingle();
+      if (!existing) return res.status(404).json({ message: "Kein offener Stempel gefunden. Bitte Seite neu laden." });
       let dauer_minuten = 0;
-      if (existing?.start_zeit) {
-        // Sekunden-genaue Berechnung — Format kann HH:MM oder HH:MM:SS sein
-        const parseSecs = (t: string) => { const p = t.split(":").map(Number); return (p[0]||0)*3600 + (p[1]||0)*60 + (p[2]||0); };
-        const diffSecs = parseSecs(end_zeit) - parseSecs(existing.start_zeit as string);
+      if (existing.start_zeit) {
+        let diffSecs = zeitSekunden(end_zeit) - zeitSekunden(existing.start_zeit as string);
+        // Ueber Mitternacht hinaus gestempelt: einen Tag dazurechnen
+        if (diffSecs < 0) diffSecs += 24 * 3600;
         dauer_minuten = Math.max(0, Math.round(diffSecs / 60));
       }
       const { data, error } = await supabase
         .from("zeiteintraege")
         .update({ end_zeit, dauer_minuten })
-        .eq("id", eintrag_id)
+        .eq("id", existing.id)
         .select().single();
       if (error) throw error;
       res.json(data);
@@ -3950,11 +3967,9 @@ export async function registerRoutes(
   app.post("/api/zeiteintraege", async (req, res) => {
     try {
       const { mitarbeiter, beschreibung, datum, start_zeit, end_zeit, auftrag_id, ort, maschinenpark } = req.body;
-      let dauer_minuten = 0;
-      if (start_zeit && end_zeit) {
-        const parseSecs = (t: string) => { const p = t.split(":").map(Number); return (p[0]||0)*3600 + (p[1]||0)*60 + (p[2]||0); };
-        dauer_minuten = Math.max(0, Math.round((parseSecs(end_zeit) - parseSecs(start_zeit)) / 60));
-      }
+      const fehler = pruefeManuelleZeit(req.body);
+      if (fehler) return res.status(400).json({ message: fehler });
+      const dauer_minuten = Math.max(0, Math.round((zeitSekunden(end_zeit) - zeitSekunden(start_zeit)) / 60));
       const eintrag = {
         id: uid(),
         auftrag_id: auftrag_id || null,
