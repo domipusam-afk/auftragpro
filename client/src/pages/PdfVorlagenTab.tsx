@@ -34,6 +34,8 @@ interface PdfVorlage {
   watermark_opacity: number;
   watermark_size: number;
   watermark_pos: string;
+  watermark_offset_x: number; // 0-100%, freie horizontale Position (nur bei watermark_pos = "free")
+  watermark_offset_y: number; // 0-100%, freie vertikale Position (nur bei watermark_pos = "free")
   absender_pos_h: string;   // "links" | "mitte" | "rechts"
   absender_top_mm: number;  // Abstand oben in mm (für Couvertfenster)
   absender_left_mm: number; // Abstand links in mm (horizontaler Versatz)
@@ -83,6 +85,7 @@ const WATERMARK_POSITIONS = [
   { value: "center", label: "Mitte" },
   { value: "top", label: "Oben Mitte" },
   { value: "full", label: "Ganzes Blatt" },
+  { value: "free", label: "Frei (Regler)" },
 ];
 
 const DEFAULT_VORLAGE = (doc_typ: string, firmenname = "AuftragsPro"): PdfVorlage => ({
@@ -108,6 +111,8 @@ const DEFAULT_VORLAGE = (doc_typ: string, firmenname = "AuftragsPro"): PdfVorlag
   watermark_opacity: 15,
   watermark_size: 60,
   watermark_pos: "bottom",
+  watermark_offset_x: 50,
+  watermark_offset_y: 100,
   absender_pos_h: "links",
   absender_top_mm: 55,
   absender_left_mm: 0,
@@ -889,6 +894,45 @@ export default function PdfVorlagenTab() {
                       ))}
                     </div>
                   </div>
+                  {vorlage.watermark_pos === "free" && (
+                    <div className="space-y-3 rounded border border-gray-200 p-2.5">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs text-gray-600">Schnellwahl (Punkt anklicken)</Label>
+                        <div className="grid grid-cols-3 gap-1 w-24">
+                          {[0, 50, 100].flatMap((y) => [0, 50, 100].map((x) => {
+                            const aktiv = (vorlage.watermark_offset_x ?? 50) === x && (vorlage.watermark_offset_y ?? 100) === y;
+                            return (
+                              <button
+                                key={`${x}-${y}`}
+                                type="button"
+                                aria-label={`Wasserzeichen horizontal ${x} Prozent, vertikal ${y} Prozent`}
+                                onClick={() => updateVorlage({ watermark_offset_x: x, watermark_offset_y: y })}
+                                className="h-7 rounded border transition-colors"
+                                style={aktiv
+                                  ? { background: "#6b4c2a", borderColor: "#6b4c2a" }
+                                  : { background: "#f3f4f6", borderColor: "#d1d5db" }}
+                              />
+                            );
+                          }))}
+                        </div>
+                      </div>
+                      <StyledSlider
+                        label="Position horizontal"
+                        value={vorlage.watermark_offset_x ?? 50}
+                        min={0}
+                        max={100}
+                        onChange={(v) => updateVorlage({ watermark_offset_x: v })}
+                      />
+                      <StyledSlider
+                        label="Position vertikal"
+                        value={vorlage.watermark_offset_y ?? 100}
+                        min={0}
+                        max={100}
+                        onChange={(v) => updateVorlage({ watermark_offset_y: v })}
+                      />
+                      <p className="text-[11px] text-gray-500">Horizontal: 0 % = links, 100 % = rechts. Vertikal: 0 % = oben, 100 % = unten.</p>
+                    </div>
+                  )}
                 </div>
               )}
             </AccordionSection>

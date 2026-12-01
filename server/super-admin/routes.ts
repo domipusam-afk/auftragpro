@@ -446,6 +446,8 @@ export function registerSuperAdminRoutes(app: Express): void {
           watermark_opacity: 15,
           watermark_size: 60,
           watermark_pos: "bottom",
+          watermark_offset_x: 50,
+          watermark_offset_y: 100,
           absender_pos_h: "links",
           absender_top_mm: 55,
           absender_left_mm: 0,

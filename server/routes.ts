@@ -1906,6 +1906,15 @@ export async function registerRoutes(
     const wmOpacity  = ((v.watermark_opacity || 15) / 100).toFixed(2);
     const wmSize     = v.watermark_size || 60;
     const wmPos      = v.watermark_pos || "bottom";
+    // Freie Position: 0-100 % horizontal (0 = links buendig, 100 = rechts buendig)
+    // und vertikal (0 = oben buendig, 100 = unten buendig). Werte werden begrenzt,
+    // damit das Bild nie ausserhalb des Blatts landet.
+    const wmClamp = (n: unknown, fallback: number): number => {
+      const x = Number(n);
+      return Number.isFinite(x) ? Math.min(100, Math.max(0, x)) : fallback;
+    };
+    const wmOffX = wmClamp(v.watermark_offset_x, 50);
+    const wmOffY = wmClamp(v.watermark_offset_y, 100);
     const showTotals = data.showTotals !== false;
     // Empfänger-Position: bei ALLEN Dokumenten fest rechts oben nach Schweizer
     // Norm SN C5/6 (Fensterumschlag). Vorher steuerbar über Vorlagen-Felder
@@ -1948,10 +1957,17 @@ export async function registerRoutes(
       "center":       "top:50%;left:50%;transform:translate(-50%,-50%)",
       "top":          "top:0;left:50%;transform:translateX(-50%)",
       "full":         "top:0;left:0;width:100%;height:100%",
+      // Frei: left/top in Prozent, transform schiebt das Bild um denselben Anteil
+      // seiner eigenen Groesse zurueck. So liegt es bei 0 % buendig am Rand und
+      // bei 100 % buendig am gegenueberliegenden Rand.
+      // Der Container bekommt hier die Bildbreite selbst (width), damit die
+      // Prozentbreite nicht vom schrumpfenden Container abhaengt (sonst Breite 0
+      // bei left:100 %).
+      "free":         `left:${wmOffX}%;top:${wmOffY}%;width:${wmSize}%;transform:translate(-${wmOffX}%,-${wmOffY}%)`,
     };
     const wmStyle = wmPosMap[wmPos] || wmPosMap["bottom"];
     const wmHtml = wmUrl ? `<div style="position:absolute;${wmStyle};z-index:0;pointer-events:none;">
-      <img src="${wmUrl}" style="opacity:${wmOpacity};${wmPos==="full"?`width:100%;height:100%;object-fit:cover`:`width:${wmSize}%;max-width:none;object-fit:contain`};display:block;" /></div>` : "";
+      <img src="${wmUrl}" style="opacity:${wmOpacity};${wmPos==="full"?`width:100%;height:100%;object-fit:cover`:`${wmPos==="free"?"width:100%":`width:${wmSize}%`};max-width:none;object-fit:contain`};display:block;" /></div>` : "";
 
     // Meta-Zeilen (VOR headerHtml, da Design A metaHtml im Header braucht)
     const datumLabel = data.titel === "RECHNUNG" ? "Rechnungsdatum:" : data.titel === "OFFERTE" ? "Offertendatum:" : data.titel === "MAHNUNG" ? "Mahndatum:" : "Datum:";
@@ -8096,6 +8112,8 @@ export async function registerRoutes(
           watermark_opacity: 15,
           watermark_size: 60,
           watermark_pos: "bottom",
+          watermark_offset_x: 50,
+          watermark_offset_y: 100,
           absender_pos_h: "links",
           absender_top_mm: 55,
           absender_left_mm: 0,
