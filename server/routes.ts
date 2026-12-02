@@ -3785,7 +3785,7 @@ export async function registerRoutes(
     "vorname", "nachname", "email", "email_geschaeftlich",
     "telefon", "telefon_direkt", "position", "stundensatz",
     "eintrittsdatum", "status", "notiz",
-    "lohnart", "monatslohn_brutto", "pensum_prozent", "dreizehnter",
+    "lohnart", "monatslohn_brutto", "pensum_prozent", "dreizehnter", "ferien_tage",
   ] as const;
 
   const extractMitarbeiterFields = (body: unknown): Record<string, unknown> => {
@@ -3799,6 +3799,11 @@ export async function registerRoutes(
     if (out.monatslohn_brutto !== undefined) {
       const n = parseFloat(String(out.monatslohn_brutto).replace(",", "."));
       out.monatslohn_brutto = Number.isFinite(n) && n >= 0 ? n : null;
+    }
+    if (out.ferien_tage !== undefined) {
+      const raw = String(out.ferien_tage ?? "").trim().replace(",", ".");
+      const n = raw === "" ? NaN : parseFloat(raw);
+      out.ferien_tage = Number.isFinite(n) && n >= 0 && n <= 60 ? n : null;
     }
     if (out.dreizehnter !== undefined) out.dreizehnter = out.dreizehnter === true || out.dreizehnter === "true";
     if (out.pensum_prozent !== undefined) {

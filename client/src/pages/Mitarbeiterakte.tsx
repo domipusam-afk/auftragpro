@@ -38,6 +38,7 @@ interface Mitarbeiter {
   monatslohn_brutto?: number | null;
   pensum_prozent?: number | null;
   dreizehnter?: boolean | null;
+  ferien_tage?: number | null;
   eintrittsdatum: string;
   status: string;
   notiz: string;
@@ -66,7 +67,7 @@ const emptyForm = {
   vorname: "", nachname: "", email: "", telefon: "",
   email_geschaeftlich: "", telefon_direkt: "",
   position: "", stundensatz: "", eintrittsdatum: "", status: "aktiv", notiz: "",
-  lohnart: "stunde", monatslohn_brutto: "", pensum_prozent: "100", dreizehnter: false,
+  lohnart: "stunde", monatslohn_brutto: "", pensum_prozent: "100", dreizehnter: false, ferien_tage: "",
 };
 
 function formatDauer(min: number) {
@@ -184,6 +185,7 @@ export default function Mitarbeiterakte() {
         monatslohn_brutto: form.monatslohn_brutto === "" ? null : parseFloat(String(form.monatslohn_brutto).replace(",", ".")),
         pensum_prozent: parseFloat(String(form.pensum_prozent).replace(",", ".")) || 100,
         dreizehnter: form.lohnart === "monat" && !!form.dreizehnter,
+        ferien_tage: String(form.ferien_tage ?? "").trim() === "" ? null : parseFloat(String(form.ferien_tage).replace(",", ".")),
       };
       if (editId) return apiRequest("PATCH", `/api/mitarbeiter/${editId}`, payload);
       return apiRequest("POST", "/api/mitarbeiter", payload);
@@ -216,6 +218,7 @@ export default function Mitarbeiterakte() {
       monatslohn_brutto: m.monatslohn_brutto == null ? "" : String(m.monatslohn_brutto),
       pensum_prozent: String(m.pensum_prozent ?? 100),
       dreizehnter: !!m.dreizehnter,
+      ferien_tage: m.ferien_tage == null ? "" : String(m.ferien_tage),
     });
     setOpen(true);
   };
@@ -331,6 +334,11 @@ export default function Mitarbeiterakte() {
                   <p className="text-[11px] text-muted-foreground mt-1">Wird automatisch im Auszahlungsmonat (Einstellungen, Reiter Arbeitszeit) in die Lohnabrechnung gerechnet. Bei Eintritt im Jahr nur anteilig nach Monaten, gemäss Eintrittsdatum.</p>
                 </div>
               )}
+            </div>
+            <div>
+              <Label className="text-xs">Ferienanspruch (Tage pro Jahr)</Label>
+              <Input value={form.ferien_tage} onChange={(e) => setForm({ ...form, ferien_tage: e.target.value })} placeholder="leer = Standard aus den Einstellungen" />
+              <p className="text-[11px] text-muted-foreground mt-1">Im Eintrittsjahr wird der Anspruch anteilig nach Monaten gerechnet. Ferien und Frei verbrauchen Ferientage, Krank und Militär nicht.</p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>

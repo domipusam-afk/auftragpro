@@ -193,3 +193,31 @@ export function dreizehnterBetrag(monatslohn: number, jahr: number, eintritt: st
   const monate = dreizehnterMonate(jahr, eintritt);
   return { monate, betrag: Math.round(((Number(monatslohn) || 0) * monate / 12) * 100) / 100 };
 }
+
+// ─── Ferienguthaben ──────────────────────────────────────────────────────────
+// Anspruch pro Jahr (Standard aus den Einstellungen, pro Mitarbeiter überschreibbar),
+// im Eintrittsjahr anteilig nach Monaten (gleiche Rechnung wie beim 13. Monatslohn).
+export function ferienAnspruchJahr(anspruchTage: number, jahr: number, eintritt: string | null | undefined): { monate: number; tage: number } {
+  const monate = dreizehnterMonate(jahr, eintritt);
+  return { monate, tage: Math.round(((Number(anspruchTage) || 0) * monate / 12) * 10) / 10 };
+}
+
+// Bezogene Ferientage im Jahr: Mo-Fr, ohne Feiertage; zählt die Arten "ferien" und "frei"
+export function bezogeneFerienTage(jahr: number, abwesenheiten: AbwesenheitZeitraum[], feiertage: string[] = []): number {
+  let summe = 0;
+  const relevant = abwesenheiten.filter((a) => (a.art || "ferien") === "ferien" || a.art === "frei");
+  for (let m = 1; m <= 12; m++) summe += abwesenheitsTageImMonat(jahr, m, relevant, feiertage).total;
+  return summe;
+}
+
+export function ferienGuthaben(
+  anspruchTage: number,
+  jahr: number,
+  eintritt: string | null | undefined,
+  abwesenheiten: AbwesenheitZeitraum[],
+  feiertage: string[] = [],
+): { anspruch: number; bezogen: number; rest: number; monate: number } {
+  const a = ferienAnspruchJahr(anspruchTage, jahr, eintritt);
+  const bezogen = bezogeneFerienTage(jahr, abwesenheiten, feiertage);
+  return { anspruch: a.tage, bezogen, rest: Math.round((a.tage - bezogen) * 10) / 10, monate: a.monate };
+}

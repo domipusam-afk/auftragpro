@@ -19,7 +19,7 @@ import {
   Clock, LogIn, LogOut, Plus, Trash2, Timer, Users, Briefcase, MapPin, Cpu, CalendarOff
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { LEISTUNGSARTEN, leistungsartLabel, ABWESENHEIT_ARTEN, abwesenheitLabel } from "@shared/arbeitszeit";
+import { LEISTUNGSARTEN, leistungsartLabel, ABWESENHEIT_ARTEN, abwesenheitLabel, ferienGuthaben, parseFeiertage } from "@shared/arbeitszeit";
 import type { Auftrag } from "@shared/schema";
 import { STATUS_LABEL } from "@shared/schema";
 import { STATUS_BADGE } from "@/lib/format";
@@ -791,6 +791,23 @@ function AbwesenheitenVerwaltung({ mitarbeiter }: { mitarbeiter: Mitarbeiter[] }
 
   const canSave = !!maId && !!von && !!bis && bis >= von;
 
+  // Ferienguthaben pro Mitarbeiter (Anspruch aus Akte, sonst Standard aus den Einstellungen)
+  const [guthabenJahr, setGuthabenJahr] = useState(new Date().getFullYear());
+  const { data: einstellungenListe = [] } = useQuery<{ schluessel: string; wert: string }[]>({
+    queryKey: ["/api/einstellungen"],
+    queryFn: () => apiRequest("GET", "/api/einstellungen").then((r) => r.json()),
+  });
+  const einstellungen: Record<string, string> = Object.fromEntries(einstellungenListe.map((e) => [e.schluessel, e.wert]));
+  const standardAnspruch = parseFloat(String(einstellungen.ferienanspruch || "")) || 20;
+  const feiertageListe = parseFeiertage(einstellungen.feiertage);
+  const guthabenZeilen = mitarbeiter.map((m) => {
+    const name = `${m.vorname} ${m.nachname}`.trim();
+    const anspruch = Number((m as any).ferien_tage) > 0 ? Number((m as any).ferien_tage) : standardAnspruch;
+    const meine = liste.filter((a) => String(a.mitarbeiter).trim() === name);
+    const g = ferienGuthaben(anspruch, guthabenJahr, (m as any).eintrittsdatum, meine, feiertageListe);
+    return { name, ...g };
+  });
+
   return (
     <div className="space-y-4">
       <Card className="p-5 space-y-4">
@@ -838,6 +855,35 @@ function AbwesenheitenVerwaltung({ mitarbeiter }: { mitarbeiter: Mitarbeiter[] }
             {!maId ? "⚠ Bitte Mitarbeiter wählen" : "⚠ Das Bis-Datum darf nicht vor dem Von-Datum liegen"}
           </p>
         )}
+      </Card>
+
+      <Card className="p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-semibold">Ferienguthaben {guthabenJahr}</p>
+          <Select value={String(guthabenJahr)} onValueChange={(v) => setGuthabenJahr(parseInt(v, 10))}>
+            <SelectTrigger className="w-24 h-8"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {[guthabenJahr - 1, guthabenJahr, guthabenJahr + 1].filter((y, i, a) => a.indexOf(y) === i).map((y) => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-2">
+          {guthabenZeilen.map((z) => (
+            <div key={z.name} className="flex items-center justify-between gap-3 rounded-lg border bg-card p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">{z.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  Anspruch {z.anspruch.toLocaleString("de-CH")} Tage{z.monate < 12 ? ` (${z.monate.toLocaleString("de-CH")}/12, Eintritt im Jahr)` : ""} · bezogen {z.bezogen.toLocaleString("de-CH")}
+                </p>
+              </div>
+              <span className={`text-sm font-bold tabular-nums ${z.rest < 0 ? "text-red-600" : ""}`}>
+                {z.rest.toLocaleString("de-CH")} Tage {z.rest < 0 ? "zu viel" : "übrig"}
+              </span>
+            </div>
+          ))}
+          {guthabenZeilen.length === 0 && <p className="text-sm text-muted-foreground text-center py-2">Keine Mitarbeiter.</p>}
+        </div>
+        <p className="text-xs text-muted-foreground">Gerechnet werden Montag bis Freitag ohne Feiertage. Standard-Anspruch ({standardAnspruch} Tage) ist in den Einstellungen, Reiter Arbeitszeit, änderbar.</p>
       </Card>
 
       <Card className="p-5 space-y-3">
