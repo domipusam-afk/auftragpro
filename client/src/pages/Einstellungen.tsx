@@ -370,6 +370,7 @@ function ArbeitszeitTab({ settings }: { settings: EinstellungMap }) {
   const ferienanspruchWert = settings.ferienanspruch || "20";
   const [wochenstundenInput, setWochenstundenInput] = useState(wochenstundenWert);
   const [ferienanspruchInput, setFerienanspruchInput] = useState(ferienanspruchWert);
+  const [dreizehnterMonatInput, setDreizehnterMonatInput] = useState(settings.dreizehnter_monat || "11");
   const [feiertageInput, setFeiertageInput] = useState(settings.feiertage || "");
   const [feiertageJahr, setFeiertageJahr] = useState(String(new Date().getFullYear()));
 
@@ -390,6 +391,7 @@ function ArbeitszeitTab({ settings }: { settings: EinstellungMap }) {
       await apiRequest("PUT", "/api/einstellungen/wochenstunden", { wert: wochenstundenInput });
       await apiRequest("PUT", "/api/einstellungen/ferienanspruch", { wert: ferienanspruchInput });
       await apiRequest("PUT", "/api/einstellungen/feiertage", { wert: feiertageInput.trim() });
+      await apiRequest("PUT", "/api/einstellungen/dreizehnter_monat", { wert: dreizehnterMonatInput });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/einstellungen"] });
@@ -430,6 +432,22 @@ function ArbeitszeitTab({ settings }: { settings: EinstellungMap }) {
           />
           <p className="text-xs text-muted-foreground">Aktuell: <strong>{ferienanspruchWert} Tage/Jahr</strong></p>
         </div>
+      </div>
+      <div className="mt-6 max-w-md space-y-1">
+        <Label className="text-xs text-muted-foreground">Auszahlungsmonat 13. Monatslohn</Label>
+        <select
+          className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+          value={dreizehnterMonatInput}
+          onChange={(e) => setDreizehnterMonatInput(e.target.value)}
+          data-testid="select-dreizehnter-monat"
+        >
+          {["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"].map((n, i) => (
+            <option key={n} value={String(i + 1)}>{n}</option>
+          ))}
+        </select>
+        <p className="text-xs text-muted-foreground">
+          Der 13. Monatslohn erscheint nur in der Lohnabrechnung dieses Monats. Aktivieren kannst du ihn pro Mitarbeiter in der Mitarbeiterakte.
+        </p>
       </div>
       <div className="mt-6 max-w-md space-y-2">
         <Label className="text-xs text-muted-foreground">Feiertage (kein Soll an diesen Tagen)</Label>

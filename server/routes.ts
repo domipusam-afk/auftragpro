@@ -14,7 +14,7 @@ import { setLegacySessionCookie } from "./legacy-session";
 import { getAuthMode } from "./auth-context"; import { STATUS_GESAMT_EXCLUDED, STATUS_IN_BEARBEITUNG } from "../shared/dashboardStatus";
 import { createDownloadToken, validateAndConsumeDownloadToken } from "./download-tokens";
 import { isRoutePolicyAllowed, matchRoutePolicy } from "./route-policy";
-import { leistungsartLabel, zaehltAlsArbeit, sollStundenMitAbwesenheit, parseFeiertage, arbeitstageImMonat, normalisiereLeistungsart, summiereMinuten, ABWESENHEIT_ARTEN } from "../shared/arbeitszeit";
+import { leistungsartLabel, zaehltAlsArbeit, sollStundenMitAbwesenheit, parseFeiertage, arbeitstageImMonat, normalisiereLeistungsart, summiereMinuten, ABWESENHEIT_ARTEN, dreizehnterBetrag } from "../shared/arbeitszeit";
 import {
   isDashboardReminderSettingId,
   isDashboardWidgetId,
@@ -3785,7 +3785,7 @@ export async function registerRoutes(
     "vorname", "nachname", "email", "email_geschaeftlich",
     "telefon", "telefon_direkt", "position", "stundensatz",
     "eintrittsdatum", "status", "notiz",
-    "lohnart", "monatslohn_brutto", "pensum_prozent",
+    "lohnart", "monatslohn_brutto", "pensum_prozent", "dreizehnter",
   ] as const;
 
   const extractMitarbeiterFields = (body: unknown): Record<string, unknown> => {
@@ -3800,6 +3800,7 @@ export async function registerRoutes(
       const n = parseFloat(String(out.monatslohn_brutto).replace(",", "."));
       out.monatslohn_brutto = Number.isFinite(n) && n >= 0 ? n : null;
     }
+    if (out.dreizehnter !== undefined) out.dreizehnter = out.dreizehnter === true || out.dreizehnter === "true";
     if (out.pensum_prozent !== undefined) {
       const n = parseFloat(String(out.pensum_prozent).replace(",", "."));
       out.pensum_prozent = Number.isFinite(n) && n > 0 && n <= 100 ? n : 100;
@@ -5793,10 +5794,10 @@ export async function registerRoutes(
     { key: "alv", label: "ALV", rate: 0.011 },
   ] as const;
   const rundeRappen = (n: number) => Math.round(n * 100) / 100;
-  function berechneLohn(p: { lohnart: string; totalStd: number; stundenansatz: number; monatslohnBrutto: number; inkl13: boolean }) {
+  function berechneLohn(p: { lohnart: string; totalStd: number; stundenansatz: number; monatslohnBrutto: number; dreizehnterBetrag: number }) {
     const monat = p.lohnart === "monat";
     const bruttoBasis = rundeRappen(monat ? (Number(p.monatslohnBrutto) || 0) : p.totalStd * (Number(p.stundenansatz) || 0));
-    const dreizehnter = p.inkl13 ? rundeRappen(bruttoBasis / 12) : 0;
+    const dreizehnter = rundeRappen(Number(p.dreizehnterBetrag) || 0);
     const bruttoTotal = rundeRappen(bruttoBasis + dreizehnter);
     const abzuege = LOHN_ABZUEGE.map((a) => ({ key: a.key, label: a.label, rate: a.rate, betrag: rundeRappen(bruttoTotal * a.rate) }));
     const abzuegeTotal = rundeRappen(abzuege.reduce((s, a) => s + a.betrag, 0));
@@ -5806,7 +5807,7 @@ export async function registerRoutes(
 
   // Laedt Zeiteintraege + Mitarbeiter-Stammdaten und liefert die komplette Lohnrechnung
   async function ladeLohnDaten(identity: DashboardPreferenceIdentity, body: any) {
-    const { mitarbeiter_name, monat, jahr, stundenansatz, inkl_dreizehnter } = body || {};
+    const { mitarbeiter_name, monat, jahr, stundenansatz } = body || {};
     const monatN = Number(monat), jahrN = Number(jahr);
     if (!mitarbeiter_name || !monatN || !jahrN || monatN < 1 || monatN > 12) throw Object.assign(new Error("Mitarbeiter, Monat und Jahr erforderlich"), { status: 400 });
     const monPad = String(monatN).padStart(2, "0");
@@ -5831,7 +5832,13 @@ export async function registerRoutes(
     const monatslohnBrutto = Number(ma?.monatslohn_brutto) || 0;
     // Stundenlohn: Wert aus der Eingabe (optional), sonst nichts erfinden
     const ansatz = Number(stundenansatz) || 0;
-    const lohn = berechneLohn({ lohnart, totalStd, stundenansatz: ansatz, monatslohnBrutto, inkl13: !!inkl_dreizehnter });
+    // 13. Monatslohn: nur im Auszahlungsmonat (Einstellung, Standard November), nur bei Monatslohn und wenn beim Mitarbeiter aktiviert
+    const auszahlungsmonatRaw = parseInt(String(sMap.dreizehnter_monat || ""), 10);
+    const auszahlungsmonat = auszahlungsmonatRaw >= 1 && auszahlungsmonatRaw <= 12 ? auszahlungsmonatRaw : 11;
+    const dreizehnterAktiv = lohnart === "monat" && !!ma?.dreizehnter;
+    const dreizehnterInfo = dreizehnterBetrag(monatslohnBrutto, jahrN, ma?.eintrittsdatum);
+    const dreizehnterFaellig = dreizehnterAktiv && monatN === auszahlungsmonat;
+    const lohn = berechneLohn({ lohnart, totalStd, stundenansatz: ansatz, monatslohnBrutto, dreizehnterBetrag: dreizehnterFaellig ? dreizehnterInfo.betrag : 0 });
     const feiertage = parseFeiertage(sMap.feiertage);
     const { data: abwRows } = await supabase.from("abwesenheiten").select("von,bis,art")
       .eq("tenant_id", identity.tenantId).eq("mitarbeiter", String(mitarbeiter_name).trim())
@@ -5841,10 +5848,10 @@ export async function registerRoutes(
     const feiertageImMonat = arbeitstageImMonat(jahrN, monatN, feiertage).feiertageAmWerktag;
     // Saldo: gearbeitet + bezogene Kompensation gegen Soll (Kompensation gleicht fehlende Stunden aus)
     const diff = Math.round((totalStd + kompensationStd - soll) * 10) / 10;
-    return { rows, totalMin, totalStd, ansatz, ma, lohnart, pensum, monatslohnBrutto, wochenstunden, soll, diff, lohn, sMap, monatN, jahrN, feiertageImMonat, kompensationStd, abwesenheitsTage: sollInfo.abwesenheitsTage, abwesenheitProArt: sollInfo.proArt };
+    return { dreizehnterAktiv, dreizehnterFaellig, dreizehnterMonate: dreizehnterInfo.monate, auszahlungsmonat, rows, totalMin, totalStd, ansatz, ma, lohnart, pensum, monatslohnBrutto, wochenstunden, soll, diff, lohn, sMap, monatN, jahrN, feiertageImMonat, kompensationStd, abwesenheitsTage: sollInfo.abwesenheitsTage, abwesenheitProArt: sollInfo.proArt };
   }
 
-  function baueLohnTabelleHtml(d: { rows: any[]; mName: string; jahr: unknown; totalStd: number; ansatz: number; lohnart: string; soll: number; diff: number; pensum: number; inkl13: boolean; lohn: ReturnType<typeof berechneLohn>; kompensationStd?: number; abwesenheitsTage?: number }): string {
+  function baueLohnTabelleHtml(d: { rows: any[]; mName: string; jahr: unknown; totalStd: number; ansatz: number; lohnart: string; soll: number; diff: number; pensum: number; inkl13: boolean; dreizehnterMonate?: number; lohn: ReturnType<typeof berechneLohn>; kompensationStd?: number; abwesenheitsTage?: number }): string {
     const { rows, mName, jahr, totalStd, ansatz, lohnart, soll, diff, pensum, inkl13, lohn } = d;
     const kompStd = d.kompensationStd || 0;
     const abwTage = d.abwesenheitsTage || 0;
@@ -5871,7 +5878,7 @@ export async function registerRoutes(
               ${stundenZeilen}
               <tr><td colspan="2" style="padding:0;"><div style="border-top:1px solid #ddd;margin:2px 0;"></div></td></tr>
               ${basisZeilen}
-              ${inkl13 ? zeile("+ 13. Monatslohn (1/12)", chf(lohn.dreizehnter)) + zeile("Brutto total", chf(lohn.bruttoTotal), { fett: true }) : ""}
+              ${inkl13 ? zeile(`+ 13. Monatslohn (${(d.dreizehnterMonate ?? 12).toLocaleString("de-CH")}/12)`, chf(lohn.dreizehnter)) + zeile("Brutto total", chf(lohn.bruttoTotal), { fett: true }) : ""}
               ${abzugZeilen}
               <tr><td colspan="2" style="padding:0;"><div style="border-top:1px solid #999;"></div></td></tr>
               <tr style="background:#f3f0ec;"><td style="padding:9px 10px;font-weight:700;font-size:11pt;">Nettolohn</td><td style="padding:9px 10px;text-align:right;font-weight:700;font-size:11pt;white-space:nowrap;">${chf(lohn.netto)}</td></tr>
@@ -5891,7 +5898,7 @@ export async function registerRoutes(
         lohnart: d.lohnart, pensum_prozent: d.pensum, monatslohn_brutto: d.monatslohnBrutto,
         wochenstunden: d.wochenstunden, ist_stunden: Math.round(d.totalStd * 100) / 100,
         soll_stunden: d.soll, saldo_stunden: d.diff, feiertage_im_monat: d.feiertageImMonat, kompensation_stunden: Math.round(d.kompensationStd * 100) / 100, abwesenheit_tage: d.abwesenheitsTage, abwesenheit_pro_art: d.abwesenheitProArt, eintraege: d.rows.length,
-        brutto_basis: d.lohn.bruttoBasis, dreizehnter: d.lohn.dreizehnter, brutto_total: d.lohn.bruttoTotal,
+        dreizehnter_aktiv: d.dreizehnterAktiv, dreizehnter_faellig: d.dreizehnterFaellig, dreizehnter_monate: d.dreizehnterMonate, dreizehnter_auszahlungsmonat: d.auszahlungsmonat, brutto_basis: d.lohn.bruttoBasis, dreizehnter: d.lohn.dreizehnter, brutto_total: d.lohn.bruttoTotal,
         abzuege: d.lohn.abzuege, abzuege_total: d.lohn.abzuegeTotal, netto: d.lohn.netto,
       });
     } catch (e: any) { res.status(e?.status || 500).json({ message: asError(e) }); }
@@ -5912,7 +5919,7 @@ export async function registerRoutes(
 
       const eigeneTabelleHtml = baueLohnTabelleHtml({
         rows, mName, jahr, totalStd, ansatz, lohnart: d.lohnart, soll: d.soll, diff: d.diff,
-        pensum: d.pensum, inkl13: !!req.body.inkl_dreizehnter, lohn,
+        pensum: d.pensum, inkl13: d.dreizehnterFaellig, dreizehnterMonate: d.dreizehnterMonate, lohn,
         kompensationStd: d.kompensationStd, abwesenheitsTage: d.abwesenheitsTage,
       });
 
@@ -8498,11 +8505,11 @@ export async function registerRoutes(
           musterEigeneTabelle = baueStundenTabelleHtml(musterRows, "01.07.2026 - 31.07.2026", mMin, mStd);
         } else {
           const ans = 35;
-          const mLohn = berechneLohn({ lohnart: "stunde", totalStd: mStd, stundenansatz: ans, monatslohnBrutto: 0, inkl13: true });
+          const mLohn = berechneLohn({ lohnart: "stunde", totalStd: mStd, stundenansatz: ans, monatslohnBrutto: 0, dreizehnterBetrag: 0 });
           const mSoll = sollStundenMitAbwesenheit(2026, 7, 41, 100, [], []).soll;
           musterEigeneTabelle = baueLohnTabelleHtml({
             rows: musterRows, mName: "Juli", jahr: 2026, totalStd: mStd, ansatz: ans, lohnart: "stunde",
-            soll: mSoll, diff: Math.round((mStd - mSoll) * 10) / 10, pensum: 100, inkl13: true, lohn: mLohn,
+            soll: mSoll, diff: Math.round((mStd - mSoll) * 10) / 10, pensum: 100, inkl13: false, lohn: mLohn,
           });
         }
       }

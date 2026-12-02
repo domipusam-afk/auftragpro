@@ -37,6 +37,7 @@ interface Mitarbeiter {
   lohnart?: string | null;
   monatslohn_brutto?: number | null;
   pensum_prozent?: number | null;
+  dreizehnter?: boolean | null;
   eintrittsdatum: string;
   status: string;
   notiz: string;
@@ -65,7 +66,7 @@ const emptyForm = {
   vorname: "", nachname: "", email: "", telefon: "",
   email_geschaeftlich: "", telefon_direkt: "",
   position: "", stundensatz: "", eintrittsdatum: "", status: "aktiv", notiz: "",
-  lohnart: "stunde", monatslohn_brutto: "", pensum_prozent: "100",
+  lohnart: "stunde", monatslohn_brutto: "", pensum_prozent: "100", dreizehnter: false,
 };
 
 function formatDauer(min: number) {
@@ -182,6 +183,7 @@ export default function Mitarbeiterakte() {
         lohnart: form.lohnart === "monat" ? "monat" : "stunde",
         monatslohn_brutto: form.monatslohn_brutto === "" ? null : parseFloat(String(form.monatslohn_brutto).replace(",", ".")),
         pensum_prozent: parseFloat(String(form.pensum_prozent).replace(",", ".")) || 100,
+        dreizehnter: form.lohnart === "monat" && !!form.dreizehnter,
       };
       if (editId) return apiRequest("PATCH", `/api/mitarbeiter/${editId}`, payload);
       return apiRequest("POST", "/api/mitarbeiter", payload);
@@ -213,6 +215,7 @@ export default function Mitarbeiterakte() {
       lohnart: m.lohnart === "monat" ? "monat" : "stunde",
       monatslohn_brutto: m.monatslohn_brutto == null ? "" : String(m.monatslohn_brutto),
       pensum_prozent: String(m.pensum_prozent ?? 100),
+      dreizehnter: !!m.dreizehnter,
     });
     setOpen(true);
   };
@@ -321,6 +324,11 @@ export default function Mitarbeiterakte() {
                   <Label className="text-xs">Brutto-Monatslohn (CHF)</Label>
                   <Input value={form.monatslohn_brutto} onChange={(e) => setForm({ ...form, monatslohn_brutto: e.target.value })} placeholder="z.B. 5800.00" />
                   <p className="text-[11px] text-muted-foreground mt-1">Lohn für das eingetragene Pensum. Das Pensum bestimmt nur die Soll-Stunden.</p>
+                  <label className="flex items-center gap-2 mt-3 text-sm cursor-pointer">
+                    <input type="checkbox" checked={!!form.dreizehnter} onChange={(e) => setForm({ ...form, dreizehnter: e.target.checked })} data-testid="checkbox-dreizehnter" />
+                    13. Monatslohn (einmal im Jahr)
+                  </label>
+                  <p className="text-[11px] text-muted-foreground mt-1">Wird automatisch im Auszahlungsmonat (Einstellungen, Reiter Arbeitszeit) in die Lohnabrechnung gerechnet. Bei Eintritt im Jahr nur anteilig nach Monaten, gemäss Eintrittsdatum.</p>
                 </div>
               )}
             </div>

@@ -169,3 +169,27 @@ export function sollStundenMitAbwesenheit(
   const soll = Math.round((netto / 5) * wochenstunden * (pensumProzent / 100) * 10) / 10;
   return { soll, abwesenheitsTage: abw.total, proArt: abw.proArt };
 }
+
+// ─── 13. Monatslohn ──────────────────────────────────────────────────────────
+// Wird einmal im Jahr im Auszahlungsmonat (Standard: November) bezahlt.
+// Anteilig nach Monaten: Eintritt im laufenden Jahr -> nur die Monate ab Eintritt bis Jahresende.
+// Eintritt am 1. eines Monats zählt diesen Monat voll; sonst wird der Eintrittsmonat nach Kalendertagen anteilig gezählt.
+// Ohne gültiges Eintrittsdatum oder bei Eintritt vor dem Jahr: 12 von 12 Monaten.
+export function dreizehnterMonate(jahr: number, eintritt: string | null | undefined): number {
+  const m = String(eintritt || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return 12;
+  const ej = Number(m[1]), em = Number(m[2]), ed = Number(m[3]);
+  if (!(em >= 1 && em <= 12 && ed >= 1 && ed <= 31)) return 12;
+  if (ej < jahr) return 12;
+  if (ej > jahr) return 0;
+  const tageImMonat = new Date(jahr, em, 0).getDate();
+  const eintrittsMonatAnteil = (tageImMonat - ed + 1) / tageImMonat;
+  const monate = (12 - em) + Math.min(1, Math.max(0, eintrittsMonatAnteil));
+  return Math.round(monate * 100) / 100;
+}
+
+// Betrag des 13. Monatslohns für ein Jahr
+export function dreizehnterBetrag(monatslohn: number, jahr: number, eintritt: string | null | undefined): { monate: number; betrag: number } {
+  const monate = dreizehnterMonate(jahr, eintritt);
+  return { monate, betrag: Math.round(((Number(monatslohn) || 0) * monate / 12) * 100) / 100 };
+}

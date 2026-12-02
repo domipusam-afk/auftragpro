@@ -48,7 +48,6 @@ export default function Lohnabrechnung() {
   const [jahr,           setJahr]           = useState(String(now.getFullYear()));
   const [mitarbeiter,    setMitarbeiter]    = useState("");
   const [stundenansatz,  setStundenansatz]  = useState("45");
-  const [inkl13,         setInkl13]         = useState(false);
   const [loading,        setLoading]        = useState(false);
 
   const { data: mitarbeiterListe = [] } = useQuery<any[]>({
@@ -78,10 +77,10 @@ export default function Lohnabrechnung() {
 
   // Alle Lohnwerte rechnet der Server (gleich wie im PDF)
   const { data: vorschau } = useQuery<any>({
-    queryKey: ["/api/lohnabrechnung/vorschau", mitarbeiter, monat, jahr, ansatz, inkl13],
+    queryKey: ["/api/lohnabrechnung/vorschau", mitarbeiter, monat, jahr, ansatz],
     queryFn: async () => {
       const r = await apiRequest("POST", "/api/lohnabrechnung/vorschau", {
-        mitarbeiter_name: mitarbeiter, monat, jahr, stundenansatz: ansatz, inkl_dreizehnter: inkl13,
+        mitarbeiter_name: mitarbeiter, monat, jahr, stundenansatz: ansatz,
       });
       if (!r.ok) throw new Error((await r.json()).message || "Fehler");
       return r.json();
@@ -95,6 +94,10 @@ export default function Lohnabrechnung() {
   const saldo       = vorschau?.saldo_stunden ?? 0;
   const bruttoLohn  = vorschau?.brutto_basis ?? 0;
   const dreizehnter = vorschau?.dreizehnter ?? 0;
+  const dreizehnterFaellig = !!vorschau?.dreizehnter_faellig;
+  const dreizehnterAktiv = !!vorschau?.dreizehnter_aktiv;
+  const dreizehnterMonate = Number(vorschau?.dreizehnter_monate ?? 12);
+  const auszahlungsmonatName = MONATE.find(m => m.value === String(vorschau?.dreizehnter_auszahlungsmonat ?? 11))?.label || "November";
   const bruttoTotal = vorschau?.brutto_total ?? 0;
   const abzuegeDetails: any[] = vorschau?.abzuege ?? [];
   const abzuegeTotal = vorschau?.abzuege_total ?? 0;
@@ -115,7 +118,6 @@ export default function Lohnabrechnung() {
           monat,
           jahr,
           stundenansatz: ansatz,
-          inkl_dreizehnter: inkl13,
       });
       if (!r.ok) { const e = await r.json(); throw new Error(e.message); }
       const blob = await r.blob();
@@ -216,17 +218,17 @@ export default function Lohnabrechnung() {
             </div>
             )}
 
-            {/* 13. Monatslohn Toggle */}
-            <div className="flex items-center gap-2 pt-1">
-              <Checkbox
-                id="inkl13"
-                checked={inkl13}
-                onCheckedChange={v => setInkl13(!!v)}
-              />
-              <Label htmlFor="inkl13" className="text-sm cursor-pointer select-none">
-                13. Monatslohn einschliessen
-              </Label>
-            </div>
+            {/* 13. Monatslohn: automatisch im Auszahlungsmonat */}
+            {dreizehnterAktiv && (
+              <div className="rounded-md bg-muted/50 p-3 text-xs">
+                <p className="font-medium">13. Monatslohn</p>
+                <p className="text-muted-foreground mt-1">
+                  {dreizehnterFaellig
+                    ? `Wird in dieser Abrechnung automatisch ausbezahlt (${dreizehnterMonate.toLocaleString("de-CH")} von 12 Monaten, nach Eintrittsdatum).`
+                    : `Wird nur im ${auszahlungsmonatName} ausbezahlt, nicht in diesem Monat.`}
+                </p>
+              </div>
+            )}
 
             <Button
               className="w-full bg-[#6b4c2a] hover:bg-[#5a3e22] text-white"
@@ -250,9 +252,9 @@ export default function Lohnabrechnung() {
               </div>
 
               {/* 13. Monatslohn */}
-              {inkl13 && (
+              {dreizehnterFaellig && (
                 <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">+ 13. ML (1/12)</span>
+                  <span className="text-muted-foreground">+ 13. Monatslohn ({dreizehnterMonate.toLocaleString("de-CH")}/12)</span>
                   <span className="tabular-nums text-green-700 dark:text-green-400">
                     CHF {fmt(dreizehnter)}
                   </span>
@@ -260,7 +262,7 @@ export default function Lohnabrechnung() {
               )}
 
               {/* Brutto Total */}
-              {inkl13 && (
+              {dreizehnterFaellig && (
                 <div className="flex justify-between text-sm border-t pt-1 mt-1">
                   <span className="font-medium">= Brutto Total</span>
                   <span className="tabular-nums font-medium">CHF {fmt(bruttoTotal)}</span>
