@@ -34,6 +34,9 @@ interface Mitarbeiter {
   telefon_direkt?: string | null;
   position: string;
   stundensatz: number;
+  lohnart?: string | null;
+  monatslohn_brutto?: number | null;
+  pensum_prozent?: number | null;
   eintrittsdatum: string;
   status: string;
   notiz: string;
@@ -62,6 +65,7 @@ const emptyForm = {
   vorname: "", nachname: "", email: "", telefon: "",
   email_geschaeftlich: "", telefon_direkt: "",
   position: "", stundensatz: "", eintrittsdatum: "", status: "aktiv", notiz: "",
+  lohnart: "stunde", monatslohn_brutto: "", pensum_prozent: "100",
 };
 
 function formatDauer(min: number) {
@@ -172,7 +176,13 @@ export default function Mitarbeiterakte() {
 
   const saveMutation = useMutation({
     mutationFn: () => {
-      const payload = { ...form, stundensatz: parseFloat(String(form.stundensatz).replace(",", ".")) || 0 };
+      const payload = {
+        ...form,
+        stundensatz: parseFloat(String(form.stundensatz).replace(",", ".")) || 0,
+        lohnart: form.lohnart === "monat" ? "monat" : "stunde",
+        monatslohn_brutto: form.monatslohn_brutto === "" ? null : parseFloat(String(form.monatslohn_brutto).replace(",", ".")),
+        pensum_prozent: parseFloat(String(form.pensum_prozent).replace(",", ".")) || 100,
+      };
       if (editId) return apiRequest("PATCH", `/api/mitarbeiter/${editId}`, payload);
       return apiRequest("POST", "/api/mitarbeiter", payload);
     },
@@ -200,6 +210,9 @@ export default function Mitarbeiterakte() {
       email_geschaeftlich: rest.email_geschaeftlich ?? "",
       telefon_direkt: rest.telefon_direkt ?? "",
       stundensatz: String(m.stundensatz),
+      lohnart: m.lohnart === "monat" ? "monat" : "stunde",
+      monatslohn_brutto: m.monatslohn_brutto == null ? "" : String(m.monatslohn_brutto),
+      pensum_prozent: String(m.pensum_prozent ?? 100),
     });
     setOpen(true);
   };
@@ -282,7 +295,34 @@ export default function Mitarbeiterakte() {
               <div>
                 <Label className="text-xs">Stundensatz (CHF)</Label>
                 <Input value={form.stundensatz} onChange={(e) => setForm({ ...form, stundensatz: e.target.value })} placeholder="95.00" />
+                <p className="text-[11px] text-muted-foreground mt-1">Interner Kostensatz, nicht der Lohn.</p>
               </div>
+            </div>
+            <div className="rounded-md border p-3 space-y-3">
+              <p className="text-xs font-semibold">Lohn (für die Lohnabrechnung)</p>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="text-xs">Lohnart</Label>
+                  <Select value={form.lohnart} onValueChange={(v) => setForm({ ...form, lohnart: v })}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="stunde">Stundenlohn</SelectItem>
+                      <SelectItem value="monat">Monatslohn (fest)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label className="text-xs">Pensum (%)</Label>
+                  <Input value={form.pensum_prozent} onChange={(e) => setForm({ ...form, pensum_prozent: e.target.value })} placeholder="100" />
+                </div>
+              </div>
+              {form.lohnart === "monat" && (
+                <div>
+                  <Label className="text-xs">Brutto-Monatslohn (CHF)</Label>
+                  <Input value={form.monatslohn_brutto} onChange={(e) => setForm({ ...form, monatslohn_brutto: e.target.value })} placeholder="z.B. 5800.00" />
+                  <p className="text-[11px] text-muted-foreground mt-1">Lohn für das eingetragene Pensum. Das Pensum bestimmt nur die Soll-Stunden.</p>
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>

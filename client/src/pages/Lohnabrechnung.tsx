@@ -36,15 +36,6 @@ const MONATE = [
   { value: "12", label: "Dezember" },
 ];
 
-// Schweizer AN-Abzüge (Arbeitnehmer-Anteil)
-const ABZUEGE = [
-  { key: "ahv", label: "AHV", rate: 0.053 },
-  { key: "iv",  label: "IV",  rate: 0.014 },
-  { key: "eo",  label: "EO",  rate: 0.005 },
-  { key: "alv", label: "ALV", rate: 0.011 },
-];
-const TOTAL_AN_RATE = ABZUEGE.reduce((s, a) => s + a.rate, 0); // 0.083
-
 const fmt = (n: number) =>
   n.toLocaleString("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -82,21 +73,34 @@ export default function Lohnabrechnung() {
   });
 
   const totalMin   = eintraege.reduce((s: number, e: any) => s + (e.dauer_minuten || 0), 0);
-  const totalStd   = totalMin / 60;
   const ansatz     = Number(stundenansatz) || 0;
-  const bruttoLohn = totalStd * ansatz;
 
-  // 13. Monatslohn
-  const dreizehnter = inkl13 ? bruttoLohn / 12 : 0;
-  const bruttoTotal = bruttoLohn + dreizehnter;
+  // Alle Lohnwerte rechnet der Server (gleich wie im PDF)
+  const { data: vorschau } = useQuery<any>({
+    queryKey: ["/api/lohnabrechnung/vorschau", mitarbeiter, monat, jahr, ansatz, inkl13],
+    queryFn: async () => {
+      const r = await apiRequest("POST", "/api/lohnabrechnung/vorschau", {
+        mitarbeiter_name: mitarbeiter, monat, jahr, stundenansatz: ansatz, inkl_dreizehnter: inkl13,
+      });
+      if (!r.ok) throw new Error((await r.json()).message || "Fehler");
+      return r.json();
+    },
+    enabled: !!mitarbeiter,
+  });
 
-  // Abzüge
-  const abzuegeDetails = ABZUEGE.map(a => ({
-    ...a,
-    betrag: bruttoTotal * a.rate,
-  }));
-  const abzuegeTotal = bruttoTotal * TOTAL_AN_RATE;
-  const nettolohn    = bruttoTotal - abzuegeTotal;
+  const istMonatslohn = vorschau?.lohnart === "monat";
+  const totalStd    = vorschau?.ist_stunden ?? totalMin / 60;
+  const soll        = vorschau?.soll_stunden ?? 0;
+  const saldo       = vorschau?.saldo_stunden ?? 0;
+  const bruttoLohn  = vorschau?.brutto_basis ?? 0;
+  const dreizehnter = vorschau?.dreizehnter ?? 0;
+  const bruttoTotal = vorschau?.brutto_total ?? 0;
+  const abzuegeDetails: any[] = vorschau?.abzuege ?? [];
+  const abzuegeTotal = vorschau?.abzuege_total ?? 0;
+  const nettolohn    = vorschau?.netto ?? 0;
+  const zeigeLohn    = !!vorschau && (istMonatslohn ? bruttoLohn > 0 : ansatz > 0);
+  const fortschritt  = soll > 0 ? Math.min(100, Math.round((totalStd / soll) * 100)) : 0;
+  const saldoText    = `${saldo >= 0 ? "+" : "-"}${Math.abs(saldo).toFixed(1).replace(".", ",")} Std.`;
 
   const handlePdf = async () => {
     if (!mitarbeiter) {
@@ -111,9 +115,6 @@ export default function Lohnabrechnung() {
           jahr,
           stundenansatz: ansatz,
           inkl_dreizehnter: inkl13,
-          dreizehnter_ml: dreizehnter,
-          abzuege_total: abzuegeTotal,
-          nettolohn,
       });
       if (!r.ok) { const e = await r.json(); throw new Error(e.message); }
       const blob = await r.blob();
@@ -188,6 +189,15 @@ export default function Lohnabrechnung() {
               </div>
             </div>
 
+            {istMonatslohn ? (
+              <div className="rounded-md bg-muted/50 p-3 text-xs">
+                <p className="font-medium">Festanstellung (Monatslohn)</p>
+                <p className="text-muted-foreground mt-1">
+                  Brutto-Monatslohn: CHF {fmt(vorschau?.monatslohn_brutto || 0)}. Pensum: {vorschau?.pensum_prozent}%.
+                  Der Lohn ist fest und hängt nicht von den Stunden ab. Änderbar in der Mitarbeiterakte.
+                </p>
+              </div>
+            ) : (
             <div>
               <Label className="text-xs">Stundenansatz CHF (optional)</Label>
               <Input
@@ -203,6 +213,7 @@ export default function Lohnabrechnung() {
                 Wird für Bruttolohn-Berechnung verwendet.
               </p>
             </div>
+            )}
 
             {/* 13. Monatslohn Toggle */}
             <div className="flex items-center gap-2 pt-1">
@@ -227,13 +238,13 @@ export default function Lohnabrechnung() {
           </Card>
 
           {/* Lohn-Aufstellung */}
-          {mitarbeiter && ansatz > 0 && (
+          {mitarbeiter && zeigeLohn && (
             <Card className="p-4 space-y-2">
               <p className="text-sm font-semibold mb-3">Lohn-Aufstellung</p>
 
               {/* Bruttolohn */}
               <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Bruttolohn</span>
+                <span className="text-muted-foreground">{istMonatslohn ? "Monatslohn brutto" : "Bruttolohn"}</span>
                 <span className="tabular-nums font-medium">CHF {fmt(bruttoLohn)}</span>
               </div>
 
@@ -281,7 +292,7 @@ export default function Lohnabrechnung() {
               </div>
 
               <p className="text-xs text-muted-foreground pt-1">
-                AN-Abzüge total: CHF {fmt(abzuegeTotal)} ({(TOTAL_AN_RATE * 100).toFixed(1)}%)
+                Abzüge total: CHF {fmt(abzuegeTotal)} (Richtwerte AHV/IV/EO/ALV, ohne BVG/UVG)
               </p>
             </Card>
           )}
@@ -289,29 +300,31 @@ export default function Lohnabrechnung() {
 
         {/* Vorschau */}
         <div className="lg:col-span-2 space-y-4">
-          {/* Zusammenfassung */}
-          {mitarbeiter && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <Card className="p-4 text-center">
-                <div className="flex items-center justify-center mb-1">
-                  <Clock className="w-4 h-4 text-[#6b4c2a] mr-1" />
+          {/* Stunden-Übersicht */}
+          {mitarbeiter && vorschau && (
+            <Card className="p-4 space-y-3">
+              <p className="text-sm font-semibold">Stunden-Übersicht · {monatName} {jahr}</p>
+              <div className="grid grid-cols-3 gap-3 text-center">
+                <div>
+                  <p className="text-xl font-bold tabular-nums">{totalStd.toFixed(1).replace(".", ",")}</p>
+                  <p className="text-xs text-muted-foreground">Gearbeitet (Std.)</p>
                 </div>
-                <p className="text-2xl font-bold">{Math.floor(totalStd)}<span className="text-sm font-normal">h</span> {totalMin % 60}<span className="text-sm font-normal">min</span></p>
-                <p className="text-xs text-muted-foreground mt-1">Gesamtstunden</p>
-              </Card>
-              <Card className="p-4 text-center">
-                <p className="text-2xl font-bold">{eintraege.length}</p>
-                <p className="text-xs text-muted-foreground mt-1">Einträge</p>
-              </Card>
-              {ansatz > 0 && (
-                <Card className="p-4 text-center col-span-2 sm:col-span-1">
-                  <p className="text-2xl font-bold" style={{ color: "#e07b2a" }}>
-                    CHF {fmt(nettolohn)}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-1">Nettolohn</p>
-                </Card>
-              )}
-            </div>
+                <div>
+                  <p className="text-xl font-bold tabular-nums">{soll.toFixed(1).replace(".", ",")}</p>
+                  <p className="text-xs text-muted-foreground">Soll bei {vorschau.pensum_prozent}% (Std.)</p>
+                </div>
+                <div>
+                  <p className={`text-xl font-bold tabular-nums ${saldo >= 0 ? "text-green-700 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}>{saldoText}</p>
+                  <p className="text-xs text-muted-foreground">{saldo >= 0 ? "im Plus" : "im Minus"}</p>
+                </div>
+              </div>
+              <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                <div className="h-full bg-[#6b4c2a]" style={{ width: `${fortschritt}%` }} />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Soll = Arbeitstage (Mo–Fr) im Monat ÷ 5 × {vorschau.wochenstunden} Std./Woche × Pensum. {eintraege.length} Einträge.
+              </p>
+            </Card>
           )}
 
           {/* Eintrags-Tabelle */}
@@ -379,9 +392,9 @@ export default function Lohnabrechnung() {
                     <tr>
                       <td colSpan={3} className="px-4 py-2 text-xs font-bold text-right hidden sm:table-cell">Total:</td>
                       <td colSpan={1} className="px-4 py-2 text-xs font-bold text-right sm:hidden">Total:</td>
-                      <td className="px-4 py-2 text-center text-xs font-bold">{totalMin} Min.</td>
+                      <td className="px-4 py-2 text-center text-xs font-bold"></td>
                       <td className="px-4 py-2 text-right text-xs font-bold text-[#6b4c2a] tabular-nums">
-                        {totalStd.toFixed(2)} Std.
+                        {(totalMin / 60).toFixed(2)} Std.
                       </td>
                     </tr>
                   </tfoot>

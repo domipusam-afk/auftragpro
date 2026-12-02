@@ -3783,6 +3783,7 @@ export async function registerRoutes(
     "vorname", "nachname", "email", "email_geschaeftlich",
     "telefon", "telefon_direkt", "position", "stundensatz",
     "eintrittsdatum", "status", "notiz",
+    "lohnart", "monatslohn_brutto", "pensum_prozent",
   ] as const;
 
   const extractMitarbeiterFields = (body: unknown): Record<string, unknown> => {
@@ -3790,6 +3791,16 @@ export async function registerRoutes(
     const out: Record<string, unknown> = {};
     for (const key of MITARBEITER_FIELDS) {
       if (src[key] !== undefined) out[key] = src[key];
+    }
+    // Lohn-Felder sauber normalisieren (Zahlen, erlaubte Werte)
+    if (out.lohnart !== undefined) out.lohnart = out.lohnart === "monat" ? "monat" : "stunde";
+    if (out.monatslohn_brutto !== undefined) {
+      const n = parseFloat(String(out.monatslohn_brutto).replace(",", "."));
+      out.monatslohn_brutto = Number.isFinite(n) && n >= 0 ? n : null;
+    }
+    if (out.pensum_prozent !== undefined) {
+      const n = parseFloat(String(out.pensum_prozent).replace(",", "."));
+      out.pensum_prozent = Number.isFinite(n) && n > 0 && n <= 100 ? n : 100;
     }
     return out;
   };
@@ -5698,69 +5709,124 @@ export async function registerRoutes(
         </div>`;
   }
 
-  function baueLohnTabelleHtml(p: { rows: any[]; mName: string; jahr: unknown; totalStd: number; ansatz: number; bruttoLohn: number; inklDreizehnter: boolean; dreizehnterML: number; bruttoTotal: number; nettoLohn: number }): string {
-    const { rows, mName, jahr, totalStd, ansatz, bruttoLohn, inklDreizehnter, dreizehnterML, bruttoTotal, nettoLohn } = p;
-    // Kompakte Lohnuebersicht (eine Seite): Zeitraum, Stunden, Brutto, Abzuege, Netto.
-      const chf = (n: number) => `CHF ${n.toLocaleString("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      const abzuege = [
-        { label: "AHV (5.3%)", betrag: bruttoTotal * 0.053 },
-        { label: "IV (1.4%)",  betrag: bruttoTotal * 0.014 },
-        { label: "EO (0.5%)",  betrag: bruttoTotal * 0.005 },
-        { label: "ALV (1.1%)", betrag: bruttoTotal * 0.011 },
-      ];
-      const zeile = (l: string, w: string, o: { fett?: boolean; grau?: boolean } = {}) =>
-        `<tr><td style="padding:5px 10px;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${l}</td><td style="padding:5px 10px;text-align:right;white-space:nowrap;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${w}</td></tr>`;
-      const abzugZeilen = abzuege.map((a) => zeile(`- ${abrEsc(a.label)}`, `- ${chf(a.betrag)}`, { grau: true })).join("");
+  // ─── Gemeinsame Lohnrechnung (Vorschau und PDF rechnen identisch) ───────────
+  // Abzugssaetze Arbeitnehmer (Richtwerte): AHV 5.3, IV 1.4, EO 0.5, ALV 1.1 Prozent.
+  const LOHN_ABZUEGE = [
+    { key: "ahv", label: "AHV", rate: 0.053 },
+    { key: "iv",  label: "IV",  rate: 0.014 },
+    { key: "eo",  label: "EO",  rate: 0.005 },
+    { key: "alv", label: "ALV", rate: 0.011 },
+  ] as const;
+  const rundeRappen = (n: number) => Math.round(n * 100) / 100;
+  // Arbeitstage Mo-Fr eines Monats (monat 1-12)
+  const arbeitstageImMonat = (jahr: number, monat: number) => {
+    const tage = new Date(jahr, monat, 0).getDate();
+    let c = 0;
+    for (let d = 1; d <= tage; d++) { const wd = new Date(jahr, monat - 1, d).getDay(); if (wd !== 0 && wd !== 6) c++; }
+    return c;
+  };
+  // Soll-Stunden: Arbeitstage / 5 * Wochenstunden * Pensum
+  const sollStundenMonat = (jahr: number, monat: number, wochenstunden: number, pensumProzent: number) =>
+    Math.round((arbeitstageImMonat(jahr, monat) / 5) * wochenstunden * (pensumProzent / 100) * 10) / 10;
+
+  function berechneLohn(p: { lohnart: string; totalStd: number; stundenansatz: number; monatslohnBrutto: number; inkl13: boolean }) {
+    const monat = p.lohnart === "monat";
+    const bruttoBasis = rundeRappen(monat ? (Number(p.monatslohnBrutto) || 0) : p.totalStd * (Number(p.stundenansatz) || 0));
+    const dreizehnter = p.inkl13 ? rundeRappen(bruttoBasis / 12) : 0;
+    const bruttoTotal = rundeRappen(bruttoBasis + dreizehnter);
+    const abzuege = LOHN_ABZUEGE.map((a) => ({ key: a.key, label: a.label, rate: a.rate, betrag: rundeRappen(bruttoTotal * a.rate) }));
+    const abzuegeTotal = rundeRappen(abzuege.reduce((s, a) => s + a.betrag, 0));
+    const netto = rundeRappen(bruttoTotal - abzuegeTotal);
+    return { lohnart: monat ? "monat" : "stunde", bruttoBasis, dreizehnter, bruttoTotal, abzuege, abzuegeTotal, netto };
+  }
+
+  // Laedt Zeiteintraege + Mitarbeiter-Stammdaten und liefert die komplette Lohnrechnung
+  async function ladeLohnDaten(identity: DashboardPreferenceIdentity, body: any) {
+    const { mitarbeiter_name, monat, jahr, stundenansatz, inkl_dreizehnter } = body || {};
+    const monatN = Number(monat), jahrN = Number(jahr);
+    if (!mitarbeiter_name || !monatN || !jahrN || monatN < 1 || monatN > 12) throw Object.assign(new Error("Mitarbeiter, Monat und Jahr erforderlich"), { status: 400 });
+    const monPad = String(monatN).padStart(2, "0");
+    const startDt = `${jahrN}-${monPad}-01`;
+    const endDt = new Date(jahrN, monatN, 0).toISOString().slice(0, 10);
+    const { data: eintraege, error } = await supabase.from("zeiteintraege").select("*")
+      .eq("tenant_id", identity.tenantId).eq("mitarbeiter", mitarbeiter_name)
+      .gte("datum", startDt).lte("datum", endDt).order("datum", { ascending: true });
+    if (error) throw error;
+    const { data: maRows } = await supabase.from("mitarbeiter").select("*").eq("tenant_id", identity.tenantId);
+    const ma: any = (maRows || []).find((m: any) => `${m.vorname} ${m.nachname}`.trim() === String(mitarbeiter_name).trim()) || null;
+    const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+    const wochenstunden = parseFloat(sMap.wochenstunden || "") || 41;
+    const rows: any[] = eintraege || [];
+    const totalMin = rows.reduce((s: number, r: any) => s + (r.dauer_minuten || 0), 0);
+    const totalStd = totalMin / 60;
+    const lohnart = ma?.lohnart === "monat" ? "monat" : "stunde";
+    const pensum = Number(ma?.pensum_prozent) > 0 ? Number(ma.pensum_prozent) : 100;
+    const monatslohnBrutto = Number(ma?.monatslohn_brutto) || 0;
+    // Stundenlohn: Wert aus der Eingabe (optional), sonst nichts erfinden
+    const ansatz = Number(stundenansatz) || 0;
+    const lohn = berechneLohn({ lohnart, totalStd, stundenansatz: ansatz, monatslohnBrutto, inkl13: !!inkl_dreizehnter });
+    const soll = sollStundenMonat(jahrN, monatN, wochenstunden, pensum);
+    const diff = Math.round((totalStd - soll) * 10) / 10;
+    return { rows, totalMin, totalStd, ansatz, ma, lohnart, pensum, monatslohnBrutto, wochenstunden, soll, diff, lohn, sMap, monatN, jahrN };
+  }
+
+  function baueLohnTabelleHtml(d: { rows: any[]; mName: string; jahr: unknown; totalStd: number; ansatz: number; lohnart: string; soll: number; diff: number; pensum: number; inkl13: boolean; lohn: ReturnType<typeof berechneLohn> }): string {
+    const { rows, mName, jahr, totalStd, ansatz, lohnart, soll, diff, pensum, inkl13, lohn } = d;
+    const chf = (n: number) => `CHF ${n.toLocaleString("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const zeile = (l: string, w: string, o: { fett?: boolean; grau?: boolean } = {}) =>
+      `<tr><td style="padding:5px 10px;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${l}</td><td style="padding:5px 10px;text-align:right;white-space:nowrap;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${w}</td></tr>`;
+    const abzugZeilen = lohn.abzuege.map((a) => zeile(`- ${abrEsc(a.label)} (${(a.rate * 100).toFixed(1)}%)`, `- ${chf(a.betrag)}`, { grau: true })).join("");
+    const istMonat = lohnart === "monat";
+    const vorz = diff >= 0 ? "+" : "-";
+    const basisZeilen = istMonat
+      ? zeile("Monatslohn brutto (fest)", chf(lohn.bruttoBasis), { fett: true })
+      : `${ansatz > 0 ? zeile("Stundenansatz", `${chf(ansatz)} / Std.`) : ""}${zeile("Bruttolohn", chf(lohn.bruttoBasis), { fett: ansatz > 0 })}`;
+    const stundenZeilen =
+      zeile("Geleistete Stunden", `${totalStd.toFixed(2)} Std.`) +
+      zeile(`Soll-Stunden (Pensum ${pensum.toLocaleString("de-CH")}%)`, `${soll.toFixed(1)} Std.`) +
+      zeile("Saldo Stunden", `${vorz}${Math.abs(diff).toFixed(1)} Std.`, { fett: true });
     return `
         <div style="margin-top:6px;">
           <div style="font-size:9pt;color:#555;margin-bottom:6px;">Abrechnungszeitraum: <b style="color:#222;">${abrEsc(mName)} ${abrEsc(jahr)}</b> &nbsp;·&nbsp; Arbeitstage mit Eintrag: <b style="color:#222;">${new Set(rows.map((r: any) => r.datum)).size}</b></div>
           <table style="width:100%;border-collapse:collapse;font-size:9.5pt;">
             <thead><tr><th style="text-align:left;padding:8px 10px;">Lohnposition</th><th style="text-align:right;padding:8px 10px;width:130px;">Betrag</th></tr></thead>
             <tbody>
-              ${zeile("Geleistete Stunden", `${totalStd.toFixed(2)} Std.`)}
-              ${ansatz > 0 ? zeile("Stundenansatz", `${chf(ansatz)} / Std.`) : ""}
-              ${zeile("Bruttolohn", chf(bruttoLohn), { fett: ansatz > 0 })}
-              ${inklDreizehnter ? zeile("+ 13. Monatslohn (1/12)", chf(dreizehnterML)) + zeile("Brutto total", chf(bruttoTotal), { fett: true }) : ""}
+              ${stundenZeilen}
+              <tr><td colspan="2" style="padding:0;"><div style="border-top:1px solid #ddd;margin:2px 0;"></div></td></tr>
+              ${basisZeilen}
+              ${inkl13 ? zeile("+ 13. Monatslohn (1/12)", chf(lohn.dreizehnter)) + zeile("Brutto total", chf(lohn.bruttoTotal), { fett: true }) : ""}
               ${abzugZeilen}
               <tr><td colspan="2" style="padding:0;"><div style="border-top:1px solid #999;"></div></td></tr>
-              <tr style="background:#f3f0ec;"><td style="padding:9px 10px;font-weight:700;font-size:11pt;">Nettolohn</td><td style="padding:9px 10px;text-align:right;font-weight:700;font-size:11pt;white-space:nowrap;">${chf(nettoLohn)}</td></tr>
+              <tr style="background:#f3f0ec;"><td style="padding:9px 10px;font-weight:700;font-size:11pt;">Nettolohn</td><td style="padding:9px 10px;text-align:right;font-weight:700;font-size:11pt;white-space:nowrap;">${chf(lohn.netto)}</td></tr>
             </tbody>
           </table>
-          <div style="font-size:7.5pt;color:#888;margin-top:6px;">Die Abzuege sind Richtwerte (AHV/IV/EO/ALV). Weitere Abzuege wie BVG oder UVG sind nicht enthalten.</div>
+          <div style="font-size:7.5pt;color:#888;margin-top:6px;">Die Abzuege sind Richtwerte (AHV/IV/EO/ALV). Weitere Abzuege wie BVG oder UVG sind nicht enthalten.${istMonat ? " Der Monatslohn ist unabhaengig von den gearbeiteten Stunden." : ""}</div>
         </div>`;
   }
+
+  // Vorschau: dieselbe Rechnung wie im PDF, damit beides immer uebereinstimmt
+  app.post("/api/lohnabrechnung/vorschau", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const d = await ladeLohnDaten(identity, req.body);
+      res.json({
+        lohnart: d.lohnart, pensum_prozent: d.pensum, monatslohn_brutto: d.monatslohnBrutto,
+        wochenstunden: d.wochenstunden, ist_stunden: Math.round(d.totalStd * 100) / 100,
+        soll_stunden: d.soll, saldo_stunden: d.diff, eintraege: d.rows.length,
+        brutto_basis: d.lohn.bruttoBasis, dreizehnter: d.lohn.dreizehnter, brutto_total: d.lohn.bruttoTotal,
+        abzuege: d.lohn.abzuege, abzuege_total: d.lohn.abzuegeTotal, netto: d.lohn.netto,
+      });
+    } catch (e: any) { res.status(e?.status || 500).json({ message: asError(e) }); }
+  });
 
   app.post("/api/lohnabrechnung/pdf", async (req, res) => {
     try {
       const identity = dashboardPreferenceIdentity(req);
       if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
-      const { mitarbeiter_name, monat, jahr, stundenansatz, inkl_dreizehnter, dreizehnter_ml, abzuege_total, nettolohn } = req.body;
-      if (!mitarbeiter_name || !monat || !jahr)
-        return res.status(400).json({ message: "Mitarbeiter, Monat und Jahr erforderlich" });
-
-      const monPad  = String(monat).padStart(2, "0");
-      const startDt = `${jahr}-${monPad}-01`;
-      const endDt   = new Date(Number(jahr), Number(monat), 0).toISOString().slice(0,10);
-
-      const { data: eintraege, error } = await supabase
-        .from("zeiteintraege").select("*")
-        .eq("tenant_id", identity.tenantId)
-        .eq("mitarbeiter", mitarbeiter_name)
-        .gte("datum", startDt).lte("datum", endDt)
-        .order("datum", { ascending: true });
-      if (error) throw error;
-
-      const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
-
-      const rows: any[] = eintraege || [];
-      const totalMin   = rows.reduce((s: number, r: any) => s + (r.dauer_minuten || 0), 0);
-      const totalStd   = totalMin / 60;
-      const ansatz     = Number(stundenansatz) || 0;
-      const bruttoLohn = totalStd * ansatz;
-      const dreizehnterML = Number(dreizehnter_ml) || 0;
-      const inklDreizehnter = !!inkl_dreizehnter;
-      const bruttoTotal = bruttoLohn + (inklDreizehnter ? dreizehnterML : 0);
-      const nettoLohn   = Number(nettolohn) || 0;
+      const d = await ladeLohnDaten(identity, req.body);
+      const { mitarbeiter_name, monat, jahr } = req.body;
+      const { rows, totalStd, ansatz, lohn, sMap } = d;
 
       const mNamen = ["Januar","Februar","Maerz","April","Mai","Juni",
                       "Juli","August","September","Oktober","November","Dezember"];
@@ -5768,7 +5834,8 @@ export async function registerRoutes(
       const datumStr = new Date().toLocaleDateString("de-CH", { day: "2-digit", month: "long", year: "numeric" });
 
       const eigeneTabelleHtml = baueLohnTabelleHtml({
-        rows, mName: mName, jahr, totalStd, ansatz, bruttoLohn, inklDreizehnter, dreizehnterML, bruttoTotal, nettoLohn,
+        rows, mName, jahr, totalStd, ansatz, lohnart: d.lohnart, soll: d.soll, diff: d.diff,
+        pensum: d.pensum, inkl13: !!req.body.inkl_dreizehnter, lohn,
       });
 
       const html = await buildPdfHtml("lohnabrechnung", {
@@ -5787,10 +5854,10 @@ export async function registerRoutes(
         firmaEmail:   sMap.email     || "",
         firmaUid:     sMap.uid_nummer || "",
         positionen: [],
-        subtotal: bruttoLohn,
+        subtotal: lohn.bruttoTotal,
         mwstPct: 0,
         mwstBetrag: 0,
-        total: nettoLohn,
+        total: lohn.netto,
         showTotals: false,
         eigeneTabelleHtml,
         ohneStandardSchluss: true,
@@ -8351,10 +8418,12 @@ export async function registerRoutes(
         if (doc_typ === "stundenabrechnung") {
           musterEigeneTabelle = baueStundenTabelleHtml(musterRows, "01.07.2026 - 31.07.2026", mMin, mStd);
         } else {
-          const ans = 35, brutto = mStd * ans, dreizehnter = brutto / 12, bTotal = brutto + dreizehnter;
+          const ans = 35;
+          const mLohn = berechneLohn({ lohnart: "stunde", totalStd: mStd, stundenansatz: ans, monatslohnBrutto: 0, inkl13: true });
+          const mSoll = sollStundenMonat(2026, 7, 41, 100);
           musterEigeneTabelle = baueLohnTabelleHtml({
-            rows: musterRows, mName: "Juli", jahr: 2026, totalStd: mStd, ansatz: ans, bruttoLohn: brutto,
-            inklDreizehnter: true, dreizehnterML: dreizehnter, bruttoTotal: bTotal, nettoLohn: bTotal * 0.9,
+            rows: musterRows, mName: "Juli", jahr: 2026, totalStd: mStd, ansatz: ans, lohnart: "stunde",
+            soll: mSoll, diff: Math.round((mStd - mSoll) * 10) / 10, pensum: 100, inkl13: true, lohn: mLohn,
           });
         }
       }
