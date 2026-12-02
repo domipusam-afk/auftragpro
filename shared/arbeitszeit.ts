@@ -74,3 +74,98 @@ export function sollStundenMonat(jahr: number, monat: number, wochenstunden: num
   const { arbeitstage } = arbeitstageImMonat(jahr, monat, feiertage);
   return Math.round((arbeitstage / 5) * wochenstunden * (pensumProzent / 100) * 10) / 10;
 }
+
+// ─── Leistungsarten (Zeiterfassung) ───────────────────────────────────────────
+export const LEISTUNGSARTEN = [
+  { code: "100", label: "Arbeit", zaehltAlsArbeit: true },
+  { code: "105", label: "Auswärtiger Arbeitstag", zaehltAlsArbeit: true },
+  { code: "110", label: "Weiterbildung (bezahlte Arbeitszeit)", zaehltAlsArbeit: true },
+  { code: "115", label: "Homeoffice", zaehltAlsArbeit: true },
+  { code: "120", label: "Berufsschule / Kurs", zaehltAlsArbeit: true },
+  { code: "210", label: "Umzug", zaehltAlsArbeit: true },
+  { code: "400", label: "Kompensation", zaehltAlsArbeit: false },
+] as const;
+
+export const LEISTUNGSART_CODES: string[] = LEISTUNGSARTEN.map((l) => l.code);
+
+// Unbekannte oder leere Werte gelten als "100 Arbeit"
+export function normalisiereLeistungsart(v: unknown): string {
+  const s = String(v ?? "").trim();
+  return LEISTUNGSART_CODES.includes(s) ? s : "100";
+}
+
+export function leistungsartLabel(code: unknown): string {
+  const c = normalisiereLeistungsart(code);
+  const l = LEISTUNGSARTEN.find((x) => x.code === c)!;
+  return `${l.code} ${l.label}`;
+}
+
+export const zaehltAlsArbeit = (code: unknown): boolean =>
+  LEISTUNGSARTEN.find((l) => l.code === normalisiereLeistungsart(code))!.zaehltAlsArbeit;
+
+// Minuten aufteilen: gearbeitet (zählt als Arbeit) und Kompensation (Zeitausgleich bezogen)
+export function summiereMinuten(rows: Array<{ dauer_minuten?: number | null; leistungsart?: string | null }>) {
+  let arbeit = 0;
+  let kompensation = 0;
+  for (const r of rows) {
+    const m = Number(r.dauer_minuten) || 0;
+    if (zaehltAlsArbeit(r.leistungsart)) arbeit += m;
+    else kompensation += m;
+  }
+  return { arbeitMin: arbeit, kompensationMin: kompensation };
+}
+
+// ─── Abwesenheiten (Ferien, Frei, Krank, Militär) ─────────────────────────────
+export const ABWESENHEIT_ARTEN = [
+  { art: "ferien", label: "Ferien" },
+  { art: "frei", label: "Frei" },
+  { art: "krank", label: "Krank" },
+  { art: "militaer", label: "Militär / Zivilschutz" },
+] as const;
+
+export const abwesenheitLabel = (art: string): string =>
+  ABWESENHEIT_ARTEN.find((a) => a.art === art)?.label ?? art;
+
+export type AbwesenheitZeitraum = { von: string; bis: string; art?: string };
+
+// Alle Tage (Mo-Fr, ohne Feiertage) eines Monats, die durch Abwesenheiten abgedeckt sind
+export function abwesenheitsTageImMonat(
+  jahr: number,
+  monat: number,
+  abwesenheiten: AbwesenheitZeitraum[],
+  feiertage: string[] = [],
+): { total: number; proArt: Record<string, number> } {
+  const tage = new Date(jahr, monat, 0).getDate();
+  const fSet = new Set(feiertage);
+  const proArt: Record<string, number> = {};
+  let total = 0;
+  for (let d = 1; d <= tage; d++) {
+    const wd = new Date(jahr, monat - 1, d).getDay();
+    if (wd === 0 || wd === 6) continue;
+    const key = `${jahr}-${String(monat).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    if (fSet.has(key)) continue;
+    const treffer = abwesenheiten.find((a) => a.von <= key && key <= a.bis);
+    if (treffer) {
+      total++;
+      const art = treffer.art || "ferien";
+      proArt[art] = (proArt[art] || 0) + 1;
+    }
+  }
+  return { total, proArt };
+}
+
+// Soll-Stunden inkl. Feiertage und Abwesenheiten
+export function sollStundenMitAbwesenheit(
+  jahr: number,
+  monat: number,
+  wochenstunden: number,
+  pensumProzent: number,
+  feiertage: string[],
+  abwesenheiten: AbwesenheitZeitraum[],
+): { soll: number; abwesenheitsTage: number; proArt: Record<string, number> } {
+  const { arbeitstage } = arbeitstageImMonat(jahr, monat, feiertage);
+  const abw = abwesenheitsTageImMonat(jahr, monat, abwesenheiten, feiertage);
+  const netto = Math.max(0, arbeitstage - abw.total);
+  const soll = Math.round((netto / 5) * wochenstunden * (pensumProzent / 100) * 10) / 10;
+  return { soll, abwesenheitsTage: abw.total, proArt: abw.proArt };
+}

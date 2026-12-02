@@ -17,6 +17,7 @@ import { Download, Clock } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { downloadPdf } from "@/lib/pdf";
+import { leistungsartLabel, summiereMinuten } from "@shared/arbeitszeit";
 
 const openPdfInTab = (url: string, filename = "dokument.pdf") => { downloadPdf(url, filename); };
 
@@ -72,7 +73,7 @@ export default function Lohnabrechnung() {
     enabled: !!mitarbeiter,
   });
 
-  const totalMin   = eintraege.reduce((s: number, e: any) => s + (e.dauer_minuten || 0), 0);
+  const totalMin   = summiereMinuten(eintraege).arbeitMin;
   const ansatz     = Number(stundenansatz) || 0;
 
   // Alle Lohnwerte rechnet der Server (gleich wie im PDF)
@@ -318,11 +319,16 @@ export default function Lohnabrechnung() {
                   <p className="text-xs text-muted-foreground">{saldo >= 0 ? "im Plus" : "im Minus"}</p>
                 </div>
               </div>
+              {vorschau.kompensation_stunden > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Kompensation (Zeitausgleich bezogen): {String(vorschau.kompensation_stunden.toFixed(1)).replace(".", ",")} Std. Sie zählt nicht als gearbeitet, gleicht aber den Saldo aus.
+                </p>
+              )}
               <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
                 <div className="h-full bg-[#6b4c2a]" style={{ width: `${fortschritt}%` }} />
               </div>
               <p className="text-xs text-muted-foreground">
-                Soll = Arbeitstage (Mo–Fr{vorschau.feiertage_im_monat > 0 ? `, ohne ${vorschau.feiertage_im_monat} Feiertag${vorschau.feiertage_im_monat > 1 ? "e" : ""}` : ""}) im Monat ÷ 5 × {vorschau.wochenstunden} Std./Woche × Pensum. {eintraege.length} Einträge.
+                Soll = Arbeitstage (Mo–Fr{vorschau.feiertage_im_monat > 0 ? `, ohne ${vorschau.feiertage_im_monat} Feiertag${vorschau.feiertage_im_monat > 1 ? "e" : ""}` : ""}{vorschau.abwesenheit_tage > 0 ? `, ohne ${vorschau.abwesenheit_tage} Tag${vorschau.abwesenheit_tage > 1 ? "e" : ""} Ferien/Frei` : ""}) im Monat ÷ 5 × {vorschau.wochenstunden} Std./Woche × Pensum. {eintraege.length} Einträge.
               </p>
             </Card>
           )}
@@ -376,7 +382,7 @@ export default function Lohnabrechnung() {
                             {e.auftrag_id ? e.auftrag_id.slice(0, 8) + "…" : "Frei"}
                           </td>
                           <td className="px-4 py-2 text-xs text-muted-foreground hidden sm:table-cell truncate max-w-[150px]">
-                            {e.beschreibung || "—"}
+                            {e.leistungsart && e.leistungsart !== "100" ? `${leistungsartLabel(e.leistungsart)}${e.beschreibung ? " · " : ""}` : ""}{e.beschreibung || (e.leistungsart && e.leistungsart !== "100" ? "" : "—")}
                           </td>
                           <td className="px-4 py-2 text-center text-xs tabular-nums">
                             {(e.start_zeit || "").slice(0,5)} – {(e.end_zeit || "").slice(0,5)}
@@ -390,7 +396,7 @@ export default function Lohnabrechnung() {
                   </tbody>
                   <tfoot className="bg-muted/50 border-t-2">
                     <tr>
-                      <td colSpan={3} className="px-4 py-2 text-xs font-bold text-right hidden sm:table-cell">Total:</td>
+                      <td colSpan={3} className="px-4 py-2 text-xs font-bold text-right hidden sm:table-cell">Total gearbeitet:</td>
                       <td colSpan={1} className="px-4 py-2 text-xs font-bold text-right sm:hidden">Total:</td>
                       <td className="px-4 py-2 text-center text-xs font-bold"></td>
                       <td className="px-4 py-2 text-right text-xs font-bold text-[#6b4c2a] tabular-nums">

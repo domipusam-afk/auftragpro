@@ -14,7 +14,7 @@ import { setLegacySessionCookie } from "./legacy-session";
 import { getAuthMode } from "./auth-context"; import { STATUS_GESAMT_EXCLUDED, STATUS_IN_BEARBEITUNG } from "../shared/dashboardStatus";
 import { createDownloadToken, validateAndConsumeDownloadToken } from "./download-tokens";
 import { isRoutePolicyAllowed, matchRoutePolicy } from "./route-policy";
-import { sollStundenMonat, parseFeiertage, arbeitstageImMonat } from "../shared/arbeitszeit";
+import { leistungsartLabel, zaehltAlsArbeit, sollStundenMitAbwesenheit, parseFeiertage, arbeitstageImMonat, normalisiereLeistungsart, summiereMinuten, ABWESENHEIT_ARTEN } from "../shared/arbeitszeit";
 import {
   isDashboardReminderSettingId,
   isDashboardWidgetId,
@@ -3362,7 +3362,7 @@ export async function registerRoutes(
   app.post("/api/auftraege/:id/zeit", async (req, res) => {
     try {
       const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
-      const { mitarbeiter, beschreibung, datum, start_zeit, end_zeit, ort, maschinenpark } = req.body;
+      const { mitarbeiter, beschreibung, datum, start_zeit, end_zeit, ort, maschinenpark, leistungsart } = req.body;
       const fehler = pruefeManuelleZeit(req.body);
       if (fehler) return res.status(400).json({ message: fehler });
       const dauer_minuten = Math.max(0, Math.round((zeitSekunden(end_zeit) - zeitSekunden(start_zeit)) / 60));
@@ -3377,6 +3377,7 @@ export async function registerRoutes(
         dauer_minuten,
         ort: ort || null,
         maschinenpark: (ort === "Werkstatt" && maschinenpark) ? maschinenpark : null,
+        leistungsart: normalisiereLeistungsart(leistungsart),
       };
       const { data, error } = await supabase
         .from("zeiteintraege")
@@ -3898,7 +3899,7 @@ export async function registerRoutes(
   // POST Einstempeln
   app.post("/api/stempel/ein", async (req, res) => {
     try {
-      const { mitarbeiter_id, mitarbeiter_name, auftrag_id, beschreibung, ort, maschinenpark } = req.body;
+      const { mitarbeiter_id, mitarbeiter_name, auftrag_id, beschreibung, ort, maschinenpark, leistungsart } = req.body;
       if (!mitarbeiter_name || !String(mitarbeiter_name).trim()) return res.status(400).json({ message: "Bitte einen Mitarbeiter wählen." });
       const { data: bereitsOffen } = await supabase.from("zeiteintraege").select("id").eq("mitarbeiter", mitarbeiter_name).is("end_zeit", null).limit(1).maybeSingle();
       if (bereitsOffen) return res.status(409).json({ message: "Dieser Mitarbeiter ist bereits eingestempelt." });
@@ -3917,6 +3918,7 @@ export async function registerRoutes(
         dauer_minuten: 0,
         ort: ort || null,
         maschinenpark: (ort === "Werkstatt" && maschinenpark) ? maschinenpark : null,
+        leistungsart: normalisiereLeistungsart(leistungsart),
       };
       const { data, error } = await supabase.from("zeiteintraege").insert(eintrag).select().single();
       if (error) throw error;
@@ -3983,7 +3985,7 @@ export async function registerRoutes(
   // POST allgemeiner Zeiteintrag (ohne oder mit Auftrag) — für Freie Tätigkeit
   app.post("/api/zeiteintraege", async (req, res) => {
     try {
-      const { mitarbeiter, beschreibung, datum, start_zeit, end_zeit, auftrag_id, ort, maschinenpark } = req.body;
+      const { mitarbeiter, beschreibung, datum, start_zeit, end_zeit, auftrag_id, ort, maschinenpark, leistungsart } = req.body;
       const fehler = pruefeManuelleZeit(req.body);
       if (fehler) return res.status(400).json({ message: fehler });
       const dauer_minuten = Math.max(0, Math.round((zeitSekunden(end_zeit) - zeitSekunden(start_zeit)) / 60));
@@ -3998,10 +4000,79 @@ export async function registerRoutes(
         dauer_minuten,
         ort: ort || null,
         maschinenpark: (ort === "Werkstatt" && maschinenpark) ? maschinenpark : null,
+        leistungsart: normalisiereLeistungsart(leistungsart),
       };
       const { data, error } = await supabase.from("zeiteintraege").insert(eintrag).select().single();
       if (error) throw error;
       res.json(data);
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  // ─── Abwesenheiten (Ferien, Frei, Krank, Militär) ───────────────────────────
+  const abwesenheitPruefen = (b: any): string | null => {
+    if (!b.mitarbeiter || !String(b.mitarbeiter).trim()) return "Bitte einen Mitarbeiter wählen.";
+    if (!istGueltigesDatum(b.von)) return "Bitte ein gültiges Von-Datum angeben.";
+    if (!istGueltigesDatum(b.bis)) return "Bitte ein gültiges Bis-Datum angeben.";
+    if (b.bis < b.von) return "Das Bis-Datum darf nicht vor dem Von-Datum liegen.";
+    if (!ABWESENHEIT_ARTEN.some((a) => a.art === b.art)) return "Bitte eine Art wählen (Ferien, Frei, Krank, Militär).";
+    return null;
+  };
+
+  app.get("/api/abwesenheiten", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const { data, error } = await identity.client.from("abwesenheiten").select("*")
+        .eq("tenant_id", identity.tenantId).order("von", { ascending: false });
+      if (error) throw error;
+      res.json(data || []);
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  app.post("/api/abwesenheiten", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const fehler = abwesenheitPruefen(req.body);
+      if (fehler) return res.status(400).json({ message: fehler });
+      const { mitarbeiter, von, bis, art, notiz } = req.body;
+      // Überschneidung mit bestehender Abwesenheit desselben Mitarbeiters verhindern
+      const { data: ueberschneidung } = await identity.client.from("abwesenheiten").select("id,von,bis,art")
+        .eq("tenant_id", identity.tenantId).eq("mitarbeiter", String(mitarbeiter).trim())
+        .lte("von", bis).gte("bis", von).limit(1).maybeSingle();
+      if (ueberschneidung) return res.status(409).json({ message: `Für diesen Zeitraum gibt es schon einen Eintrag (${ueberschneidung.von} bis ${ueberschneidung.bis}).` });
+      const { data, error } = await identity.client.from("abwesenheiten").insert({
+        id: uid(), tenant_id: identity.tenantId, mitarbeiter: String(mitarbeiter).trim(), von, bis, art,
+        notiz: typeof notiz === "string" && notiz.trim() ? notiz.trim() : null,
+      }).select().single();
+      if (error) throw error;
+      res.json(data);
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  app.delete("/api/abwesenheiten/:id", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const { error } = await identity.client.from("abwesenheiten").delete()
+        .eq("id", req.params.id).eq("tenant_id", identity.tenantId);
+      if (error) throw error;
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  // Prüft, ob ein Mitarbeiter an einem Datum Ferien/frei hat (für Hinweis bei der Zeiterfassung)
+  app.get("/api/abwesenheiten/pruefen", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const mitarbeiter = String(req.query.mitarbeiter || "").trim();
+      const datum = String(req.query.datum || "");
+      if (!mitarbeiter || !istGueltigesDatum(datum)) return res.json(null);
+      const { data } = await identity.client.from("abwesenheiten").select("*")
+        .eq("tenant_id", identity.tenantId).eq("mitarbeiter", mitarbeiter)
+        .lte("von", datum).gte("bis", datum).limit(1).maybeSingle();
+      res.json(data || null);
     } catch (e) { res.status(500).json({ message: asError(e) }); }
   });
 
@@ -5683,13 +5754,13 @@ export async function registerRoutes(
   const abrZeit = (z: unknown) => String(z ?? "").slice(0, 5);
   const abrStd = (min: number) => (min / 60).toFixed(2);
 
-  function baueStundenTabelleHtml(rows: any[], periodeStr: string, totalMin: number, totalStd: number): string {
+  function baueStundenTabelleHtml(rows: any[], periodeStr: string, totalMin: number, totalStd: number, kompStd = 0): string {
     // Einfache Tabelle: Datum, Mitarbeiter, Taetigkeit, Von-Bis, Stunden (keine Preise).
       const zeilenHtml = rows.map((r: any) => `
             <tr>
               <td style="padding:6px 6px;border-bottom:1px solid #eee;white-space:nowrap;">${abrEsc(abrDatum(r.datum))}</td>
               <td style="padding:6px 6px;border-bottom:1px solid #eee;">${abrEsc(r.mitarbeiter || "")}</td>
-              <td style="padding:6px 6px;border-bottom:1px solid #eee;">${abrEsc(String(r.beschreibung || "").trim().slice(0, 80) || (r.ort ? (r.ort === "Werkstatt" && r.maschinenpark ? `Werkstatt · ${r.maschinenpark}` : String(r.ort)) : "–"))}</td>
+              <td style="padding:6px 6px;border-bottom:1px solid #eee;">${r.leistungsart && String(r.leistungsart) !== "100" ? `<b>${abrEsc(leistungsartLabel(r.leistungsart))}</b>${String(r.beschreibung || "").trim() ? " &middot; " : ""}` : ""}${abrEsc(String(r.beschreibung || "").trim().slice(0, 80) || (r.leistungsart && String(r.leistungsart) !== "100" ? "" : r.ort ? (r.ort === "Werkstatt" && r.maschinenpark ? `Werkstatt · ${r.maschinenpark}` : String(r.ort)) : "–"))}</td>
               <td style="padding:6px 6px;border-bottom:1px solid #eee;white-space:nowrap;">${abrEsc(abrZeit(r.start_zeit))}${r.start_zeit || r.end_zeit ? " - " : ""}${abrEsc(abrZeit(r.end_zeit))}</td>
               <td style="padding:6px 6px;border-bottom:1px solid #eee;text-align:right;white-space:nowrap;">${abrStd(r.dauer_minuten || 0)}</td>
             </tr>`).join("");
@@ -5702,8 +5773,11 @@ export async function registerRoutes(
               <th style="width:90px;">Von - Bis</th><th style="width:60px;text-align:right;">Std.</th>
             </tr></thead>
             <tbody>${zeilenHtml || `<tr><td colspan="5" style="padding:10px 6px;color:#888;">Keine Eintr&auml;ge im gew&auml;hlten Zeitraum.</td></tr>`}</tbody>
-            <tfoot><tr>
-              <td colspan="4" style="padding:8px 6px;border-top:2px solid #333;font-weight:700;">Total</td>
+            <tfoot>${kompStd > 0 ? `<tr>
+              <td colspan="4" style="padding:6px 6px;border-top:1px solid #ccc;color:#555;">Kompensation (Zeitausgleich, nicht im Total)</td>
+              <td style="padding:6px 6px;border-top:1px solid #ccc;color:#555;text-align:right;white-space:nowrap;">${kompStd.toFixed(2)}</td>
+            </tr>` : ""}<tr>
+              <td colspan="4" style="padding:8px 6px;border-top:2px solid #333;font-weight:700;">Total gearbeitet</td>
               <td style="padding:8px 6px;border-top:2px solid #333;font-weight:700;text-align:right;white-space:nowrap;">${totalStd.toFixed(2)}</td>
             </tr></tfoot>
           </table>
@@ -5747,8 +5821,11 @@ export async function registerRoutes(
     const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
     const wochenstunden = parseFloat(sMap.wochenstunden || "") || 41;
     const rows: any[] = eintraege || [];
-    const totalMin = rows.reduce((s: number, r: any) => s + (r.dauer_minuten || 0), 0);
+    // Nur Leistungsarten, die als Arbeit zählen, sind Ist-Stunden; Kompensation (400) ist bezogener Zeitausgleich
+    const { arbeitMin, kompensationMin } = summiereMinuten(rows);
+    const totalMin = arbeitMin;
     const totalStd = totalMin / 60;
+    const kompensationStd = kompensationMin / 60;
     const lohnart = ma?.lohnart === "monat" ? "monat" : "stunde";
     const pensum = Number(ma?.pensum_prozent) > 0 ? Number(ma.pensum_prozent) : 100;
     const monatslohnBrutto = Number(ma?.monatslohn_brutto) || 0;
@@ -5756,14 +5833,21 @@ export async function registerRoutes(
     const ansatz = Number(stundenansatz) || 0;
     const lohn = berechneLohn({ lohnart, totalStd, stundenansatz: ansatz, monatslohnBrutto, inkl13: !!inkl_dreizehnter });
     const feiertage = parseFeiertage(sMap.feiertage);
-    const soll = sollStundenMonat(jahrN, monatN, wochenstunden, pensum, feiertage);
+    const { data: abwRows } = await supabase.from("abwesenheiten").select("von,bis,art")
+      .eq("tenant_id", identity.tenantId).eq("mitarbeiter", String(mitarbeiter_name).trim())
+      .lte("von", endDt).gte("bis", startDt);
+    const sollInfo = sollStundenMitAbwesenheit(jahrN, monatN, wochenstunden, pensum, feiertage, (abwRows || []) as any[]);
+    const soll = sollInfo.soll;
     const feiertageImMonat = arbeitstageImMonat(jahrN, monatN, feiertage).feiertageAmWerktag;
-    const diff = Math.round((totalStd - soll) * 10) / 10;
-    return { rows, totalMin, totalStd, ansatz, ma, lohnart, pensum, monatslohnBrutto, wochenstunden, soll, diff, lohn, sMap, monatN, jahrN, feiertageImMonat };
+    // Saldo: gearbeitet + bezogene Kompensation gegen Soll (Kompensation gleicht fehlende Stunden aus)
+    const diff = Math.round((totalStd + kompensationStd - soll) * 10) / 10;
+    return { rows, totalMin, totalStd, ansatz, ma, lohnart, pensum, monatslohnBrutto, wochenstunden, soll, diff, lohn, sMap, monatN, jahrN, feiertageImMonat, kompensationStd, abwesenheitsTage: sollInfo.abwesenheitsTage, abwesenheitProArt: sollInfo.proArt };
   }
 
-  function baueLohnTabelleHtml(d: { rows: any[]; mName: string; jahr: unknown; totalStd: number; ansatz: number; lohnart: string; soll: number; diff: number; pensum: number; inkl13: boolean; lohn: ReturnType<typeof berechneLohn> }): string {
+  function baueLohnTabelleHtml(d: { rows: any[]; mName: string; jahr: unknown; totalStd: number; ansatz: number; lohnart: string; soll: number; diff: number; pensum: number; inkl13: boolean; lohn: ReturnType<typeof berechneLohn>; kompensationStd?: number; abwesenheitsTage?: number }): string {
     const { rows, mName, jahr, totalStd, ansatz, lohnart, soll, diff, pensum, inkl13, lohn } = d;
+    const kompStd = d.kompensationStd || 0;
+    const abwTage = d.abwesenheitsTage || 0;
     const chf = (n: number) => `CHF ${n.toLocaleString("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const zeile = (l: string, w: string, o: { fett?: boolean; grau?: boolean } = {}) =>
       `<tr><td style="padding:5px 10px;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${l}</td><td style="padding:5px 10px;text-align:right;white-space:nowrap;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${w}</td></tr>`;
@@ -5775,7 +5859,8 @@ export async function registerRoutes(
       : `${ansatz > 0 ? zeile("Stundenansatz", `${chf(ansatz)} / Std.`) : ""}${zeile("Bruttolohn", chf(lohn.bruttoBasis), { fett: ansatz > 0 })}`;
     const stundenZeilen =
       zeile("Geleistete Stunden", `${totalStd.toFixed(2)} Std.`) +
-      zeile(`Soll-Stunden (Pensum ${pensum.toLocaleString("de-CH")}%)`, `${soll.toFixed(1)} Std.`) +
+      (kompStd > 0 ? zeile("Kompensation (Zeitausgleich bezogen)", `${kompStd.toFixed(2)} Std.`) : "") +
+      zeile(`Soll-Stunden (Pensum ${pensum.toLocaleString("de-CH")}%${abwTage > 0 ? `, ohne ${abwTage} Abwesenheitstag${abwTage > 1 ? "e" : ""}` : ""})`, `${soll.toFixed(1)} Std.`) +
       zeile("Saldo Stunden", `${vorz}${Math.abs(diff).toFixed(1)} Std.`, { fett: true });
     return `
         <div style="margin-top:6px;">
@@ -5805,7 +5890,7 @@ export async function registerRoutes(
       res.json({
         lohnart: d.lohnart, pensum_prozent: d.pensum, monatslohn_brutto: d.monatslohnBrutto,
         wochenstunden: d.wochenstunden, ist_stunden: Math.round(d.totalStd * 100) / 100,
-        soll_stunden: d.soll, saldo_stunden: d.diff, feiertage_im_monat: d.feiertageImMonat, eintraege: d.rows.length,
+        soll_stunden: d.soll, saldo_stunden: d.diff, feiertage_im_monat: d.feiertageImMonat, kompensation_stunden: Math.round(d.kompensationStd * 100) / 100, abwesenheit_tage: d.abwesenheitsTage, abwesenheit_pro_art: d.abwesenheitProArt, eintraege: d.rows.length,
         brutto_basis: d.lohn.bruttoBasis, dreizehnter: d.lohn.dreizehnter, brutto_total: d.lohn.bruttoTotal,
         abzuege: d.lohn.abzuege, abzuege_total: d.lohn.abzuegeTotal, netto: d.lohn.netto,
       });
@@ -5828,6 +5913,7 @@ export async function registerRoutes(
       const eigeneTabelleHtml = baueLohnTabelleHtml({
         rows, mName, jahr, totalStd, ansatz, lohnart: d.lohnart, soll: d.soll, diff: d.diff,
         pensum: d.pensum, inkl13: !!req.body.inkl_dreizehnter, lohn,
+        kompensationStd: d.kompensationStd, abwesenheitsTage: d.abwesenheitsTage,
       });
 
       const html = await buildPdfHtml("lohnabrechnung", {
@@ -5893,13 +5979,14 @@ export async function registerRoutes(
       if (error) throw error;
 
       const rows: any[] = eintraege || [];
-      const totalMin = rows.reduce((s: number, r: any) => s + (r.dauer_minuten || 0), 0);
+      const totalMin = rows.filter((r: any) => zaehltAlsArbeit(r.leistungsart)).reduce((s: number, r: any) => s + (r.dauer_minuten || 0), 0);
       const totalStd = totalMin / 60;
+      const kompStd = rows.filter((r: any) => !zaehltAlsArbeit(r.leistungsart)).reduce((s: number, r: any) => s + (r.dauer_minuten || 0), 0) / 60;
 
       const datumStr = new Date().toLocaleDateString("de-CH", { day: "2-digit", month: "long", year: "numeric" });
       const periodeStr = `${new Date(startDt).toLocaleDateString("de-CH")} - ${new Date(endDt).toLocaleDateString("de-CH")}`;
 
-      const eigeneTabelleHtml = baueStundenTabelleHtml(rows, periodeStr, totalMin, totalStd);
+      const eigeneTabelleHtml = baueStundenTabelleHtml(rows, periodeStr, totalMin, totalStd, kompStd);
 
       const html = await buildPdfHtml("stundenabrechnung", {
         titel: "STUNDENABRECHNUNG",
@@ -8412,7 +8499,7 @@ export async function registerRoutes(
         } else {
           const ans = 35;
           const mLohn = berechneLohn({ lohnart: "stunde", totalStd: mStd, stundenansatz: ans, monatslohnBrutto: 0, inkl13: true });
-          const mSoll = sollStundenMonat(2026, 7, 41, 100);
+          const mSoll = sollStundenMitAbwesenheit(2026, 7, 41, 100, [], []).soll;
           musterEigeneTabelle = baueLohnTabelleHtml({
             rows: musterRows, mName: "Juli", jahr: 2026, totalStd: mStd, ansatz: ans, lohnart: "stunde",
             soll: mSoll, diff: Math.round((mStd - mSoll) * 10) / 10, pensum: 100, inkl13: true, lohn: mLohn,

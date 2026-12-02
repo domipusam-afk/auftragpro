@@ -8,7 +8,7 @@ import { BarChart2, ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { downloadPdf } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
-import { arbeitstageImMonat, sollStundenMonat, parseFeiertage } from "@shared/arbeitszeit";
+import { arbeitstageImMonat, sollStundenMitAbwesenheit, parseFeiertage, summiereMinuten } from "@shared/arbeitszeit";
 
 const openPdfInTab = (url: string, filename = "dokument.pdf") => { downloadPdf(url, filename); };
 
@@ -29,6 +29,7 @@ interface Zeiteintrag {
   dauer_minuten: number;
   auftrag_id?: string;
   beschreibung?: string;
+  leistungsart?: string | null;
 }
 
 
@@ -69,6 +70,11 @@ export default function Stundenauswertung() {
     queryFn: () => apiRequest("GET", "/api/mitarbeiter").then((r) => r.json()),
   });
 
+  const { data: abwesenheiten = [] } = useQuery<{ mitarbeiter: string; von: string; bis: string; art: string }[]>({
+    queryKey: ["/api/abwesenheiten"],
+    queryFn: () => apiRequest("GET", "/api/abwesenheiten").then((r) => r.json()),
+  });
+
   const mo = String(month + 1).padStart(2, "0");
   const { data: zeiteintraege = [], isLoading: lZ } = useQuery<Zeiteintrag[]>({
     queryKey: ["/api/zeiteintraege/monatsauswertung", year, month],
@@ -91,13 +97,18 @@ export default function Stundenauswertung() {
           z.mitarbeiter === ma.id ||
           z.mitarbeiter_id === ma.id
       );
-      const istMinuten = myZeit.reduce((s, z) => s + (z.dauer_minuten || 0), 0);
-      const istStunden = istMinuten / 60;
+      // Kompensation (400) ist bezogener Zeitausgleich: zählt nicht als gearbeitet, gleicht aber das Soll aus
+      const { arbeitMin, kompensationMin } = summiereMinuten(myZeit);
+      const istStunden = arbeitMin / 60;
+      const kompensationStunden = kompensationMin / 60;
       const pensum = Number(ma.pensum_prozent) > 0 ? Number(ma.pensum_prozent) : 100;
-      const sollStunden = sollStundenMonat(year, month + 1, wochenstunden, pensum, feiertage);
-      const diffStunden = istStunden - sollStunden;
+      const meineAbw = abwesenheiten.filter((a) => a.mitarbeiter === name);
+      const sollInfo = sollStundenMitAbwesenheit(year, month + 1, wochenstunden, pensum, feiertage, meineAbw);
+      const sollStunden = sollInfo.soll;
+      const abwesenheitsTage = sollInfo.abwesenheitsTage;
+      const diffStunden = istStunden + kompensationStunden - sollStunden;
       const pct = sollStunden > 0 ? Math.min((istStunden / sollStunden) * 100, 100) : 0;
-      return { ma, name, istStunden, sollStunden, diffStunden, pct, pensum, eintraege: myZeit.length };
+      return { ma, name, istStunden, kompensationStunden, abwesenheitsTage, sollStunden, diffStunden, pct, pensum, eintraege: myZeit.length };
     });
 
   const totalIst = stats.reduce((s, r) => s + r.istStunden, 0);
@@ -159,7 +170,7 @@ export default function Stundenauswertung() {
         <Card className="p-4">
           <p className="text-xs text-muted-foreground">Arbeitstage</p>
           <p className="text-3xl font-bold mt-1">{workdays}</p>
-          <p className="text-xs text-muted-foreground mt-1">Soll bei 100%: {sollStundenMonat(year, month + 1, wochenstunden, 100, feiertage)} h{feiertageAmWerktag > 0 ? ` (ohne ${feiertageAmWerktag} Feiertag${feiertageAmWerktag > 1 ? "e" : ""})` : ""}</p>
+          <p className="text-xs text-muted-foreground mt-1">Soll bei 100%: {sollStundenMitAbwesenheit(year, month + 1, wochenstunden, 100, feiertage, []).soll} h{feiertageAmWerktag > 0 ? ` (ohne ${feiertageAmWerktag} Feiertag${feiertageAmWerktag > 1 ? "e" : ""})` : ""}</p>
         </Card>
         <Card className="p-4">
           <p className="text-xs text-muted-foreground">Erfasste Stunden (Gesamt)</p>
@@ -188,12 +199,12 @@ export default function Stundenauswertung() {
           <p className="text-sm text-muted-foreground text-center py-8">Keine Mitarbeiter gefunden.</p>
         ) : (
           <div className="space-y-4">
-            {stats.map(({ ma, name, istStunden, sollStunden, diffStunden, pct, pensum, eintraege }) => (
+            {stats.map(({ ma, name, istStunden, kompensationStunden, abwesenheitsTage, sollStunden, diffStunden, pct, pensum, eintraege }) => (
               <div key={ma.id} className="space-y-1">
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0">
                     <p className="font-medium text-sm truncate">{name}</p>
-                    <p className="text-xs text-muted-foreground">{(ma as any).position || "—"} · {eintraege} Einträge{pensum < 100 ? ` · Pensum ${pensum}%` : ""}</p>
+                    <p className="text-xs text-muted-foreground">{(ma as any).position || "—"} · {eintraege} Einträge{pensum < 100 ? ` · Pensum ${pensum}%` : ""}{abwesenheitsTage > 0 ? ` · ${abwesenheitsTage} Tag${abwesenheitsTage > 1 ? "e" : ""} abwesend` : ""}{kompensationStunden > 0 ? ` · Kompensation ${kompensationStunden.toFixed(1)} h` : ""}</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="text-right">

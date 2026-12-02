@@ -16,9 +16,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Clock, LogIn, LogOut, Plus, Trash2, Timer, Users, Briefcase, MapPin, Cpu
+  Clock, LogIn, LogOut, Plus, Trash2, Timer, Users, Briefcase, MapPin, Cpu, CalendarOff
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { LEISTUNGSARTEN, leistungsartLabel, ABWESENHEIT_ARTEN, abwesenheitLabel } from "@shared/arbeitszeit";
 import type { Auftrag } from "@shared/schema";
 import { STATUS_LABEL } from "@shared/schema";
 import { STATUS_BADGE } from "@/lib/format";
@@ -42,6 +43,7 @@ interface Zeiteintrag {
   dauer_minuten: number;
   ort?: string | null;
   maschinenpark?: string | null;
+  leistungsart?: string | null;
 }
 
 interface Mitarbeiter {
@@ -139,6 +141,41 @@ function parseStempelStart(datum: string, start_zeit: string): Date {
   return new Date(`${datum}T${timeStr}`);
 }
 
+// ─── Leistungsart-Auswahl ─────────────────────────────────────────────────────
+function LeistungsartSelect({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  return (
+    <div>
+      <Label className="text-xs flex items-center gap-1">Leistungsart <span className="text-red-600">*</span></Label>
+      <Select value={value} onValueChange={onChange} disabled={disabled}>
+        <SelectTrigger className="mt-1" data-testid="select-leistungsart">
+          <SelectValue placeholder="Auswählen…" />
+        </SelectTrigger>
+        <SelectContent>
+          {LEISTUNGSARTEN.map((l) => (
+            <SelectItem key={l.code} value={l.code}>{l.code}. {l.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+// Hinweis, wenn der Mitarbeiter an diesem Tag Ferien/frei/krank/Militär eingetragen hat
+function AbwesenheitHinweis({ mitarbeiterName, datum }: { mitarbeiterName: string; datum: string }) {
+  const { data } = useQuery<any | null>({
+    queryKey: ["/api/abwesenheiten/pruefen", mitarbeiterName, datum],
+    queryFn: () =>
+      apiRequest("GET", `/api/abwesenheiten/pruefen?mitarbeiter=${encodeURIComponent(mitarbeiterName)}&datum=${encodeURIComponent(datum)}`).then((r) => r.json()),
+    enabled: !!mitarbeiterName && !!datum,
+  });
+  if (!data) return null;
+  return (
+    <div className="rounded-md border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2 text-xs" data-testid="hinweis-abwesenheit">
+      Achtung: {mitarbeiterName} hat am {datum} „{abwesenheitLabel(data.art)}“ eingetragen ({data.von} bis {data.bis}). Du kannst trotzdem Zeit buchen.
+    </div>
+  );
+}
+
 // ─── Ort/Maschinenpark Auswahl-Widget ─────────────────────────────────────────
 function OrtSelect({
   ort, setOrt, maschine, setMaschine, disabled
@@ -193,6 +230,7 @@ function StempeluhrWidget({ mitarbeiter, auftraege, stundensaetze }: { mitarbeit
   const [freierText, setFreierText] = useState<string>("");
   const [ort, setOrt] = useState<string>("");
   const [maschine, setMaschine] = useState<string>("");
+  const [leistungsart, setLeistungsart] = useState<string>("100");
   const [elapsed, setElapsed] = useState<string>("00:00:00");
 
   const selectedMa = mitarbeiter.find((m) => m.id === selectedMaId);
@@ -222,6 +260,7 @@ function StempeluhrWidget({ mitarbeiter, auftraege, stundensaetze }: { mitarbeit
         beschreibung,
         ort: ort || null,
         maschinenpark: (ort === "Werkstatt" && maschine) ? maschine : null,
+        leistungsart,
       });
     },
     onSuccess: () => {
@@ -344,6 +383,14 @@ function StempeluhrWidget({ mitarbeiter, auftraege, stundensaetze }: { mitarbeit
         </div>
       )}
 
+      {/* Leistungsart + Abwesenheits-Hinweis */}
+      {!eingestempelt && selectedMaId && (
+        <div className="space-y-2">
+          <LeistungsartSelect value={leistungsart} onChange={setLeistungsart} />
+          <AbwesenheitHinweis mitarbeiterName={maName} datum={heuteCH()} />
+        </div>
+      )}
+
       {/* 3. Wo + 4. Maschinenpark */}
       {!eingestempelt && selectedMaId && (
         <div>
@@ -381,6 +428,9 @@ function StempeluhrWidget({ mitarbeiter, auftraege, stundensaetze }: { mitarbeit
             <p className="text-xs text-green-600 dark:text-green-400 ml-4">
               Auftrag: {gekoppelterAuftrag.nr} — {gekoppelterAuftrag.titel}
             </p>
+          )}
+          {aktiverStempel.leistungsart && aktiverStempel.leistungsart !== "100" && (
+            <p className="text-xs text-muted-foreground">{leistungsartLabel(aktiverStempel.leistungsart)}</p>
           )}
           {aktiverStempel.ort && (
             <p className="text-xs text-green-600 dark:text-green-400 ml-4">
@@ -445,6 +495,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
   const [endZeit, setEndZeit] = useState("");
   const [ort, setOrt] = useState<string>("");
   const [maschine, setMaschine] = useState<string>("");
+  const [leistungsart, setLeistungsart] = useState<string>("100");
 
   let dauerVorschau = "";
   if (startZeit && endZeit) {
@@ -467,6 +518,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
         end_zeit: endZeit,
         ort: ort || null,
         maschinenpark: (ort === "Werkstatt" && maschine) ? maschine : null,
+        leistungsart,
       };
       if (selectedAuftragId && selectedAuftragId !== "none") {
         return apiRequest("POST", `/api/auftraege/${selectedAuftragId}/zeit`, payload);
@@ -477,7 +529,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
       queryClient.invalidateQueries({ queryKey: ["/api/auftraege", selectedAuftragId, "zeit"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
-      setStartZeit(""); setEndZeit(""); setBeschreibung(""); setOrt(""); setMaschine("");
+      setStartZeit(""); setEndZeit(""); setBeschreibung(""); setOrt(""); setMaschine(""); setLeistungsart("100");
       toast({ title: "Zeit gespeichert ✓", description: `${maName} · ${datum} · ${startZeit}–${endZeit} (${dauerVorschau}). Siehe Liste unten.` });
     },
     onError: (err: any) => toast({ title: "Nicht gespeichert", description: fehlerText(err), variant: "destructive" }),
@@ -553,6 +605,12 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
               </SelectContent>
             </Select>
           </div>
+        </div>
+
+        {/* Leistungsart + Abwesenheits-Hinweis */}
+        <div className="space-y-2">
+          <LeistungsartSelect value={leistungsart} onChange={setLeistungsart} />
+          <AbwesenheitHinweis mitarbeiterName={maName} datum={datum} />
         </div>
 
         {/* 3. Ort + 4. Maschinenpark */}
@@ -631,6 +689,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
                       </span>
                     )}
                     {e.ort && <span className="text-xs text-muted-foreground">{ortLabel(e.ort, e.maschinenpark)}</span>}
+                    {e.leistungsart && e.leistungsart !== "100" && <span className="text-xs text-muted-foreground">{leistungsartLabel(e.leistungsart)}</span>}
                   </div>
                   {e.beschreibung && e.beschreibung !== "Tagesarbeitszeit" && (
                     <p className="text-xs text-muted-foreground mt-1 truncate">{e.beschreibung}</p>
@@ -691,6 +750,122 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
           )}
         </Card>
       )}
+    </div>
+  );
+}
+
+// ─── Abwesenheiten (Ferien, Frei, Krank, Militär) ─────────────────────────────
+function AbwesenheitenVerwaltung({ mitarbeiter }: { mitarbeiter: Mitarbeiter[] }) {
+  const { toast } = useToast();
+  const [maId, setMaId] = useState("");
+  const [von, setVon] = useState(heuteCH());
+  const [bis, setBis] = useState(heuteCH());
+  const [art, setArt] = useState("ferien");
+  const [notiz, setNotiz] = useState("");
+  const ma = mitarbeiter.find((m) => m.id === maId);
+  const maName = ma ? `${ma.vorname} ${ma.nachname}` : "";
+
+  const { data: liste = [], isLoading } = useQuery<any[]>({
+    queryKey: ["/api/abwesenheiten"],
+    queryFn: () => apiRequest("GET", "/api/abwesenheiten").then((r) => r.json()),
+  });
+
+  const addMut = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/abwesenheiten", { mitarbeiter: maName, von, bis, art, notiz }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/abwesenheiten"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/abwesenheiten/pruefen"] });
+      setNotiz("");
+      toast({ title: "Gespeichert ✓", description: `${maName} · ${abwesenheitLabel(art)} · ${von} bis ${bis}` });
+    },
+    onError: (err: any) => toast({ title: "Nicht gespeichert", description: fehlerText(err), variant: "destructive" }),
+  });
+
+  const delMut = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/abwesenheiten/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/abwesenheiten"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/abwesenheiten/pruefen"] });
+    },
+  });
+
+  const canSave = !!maId && !!von && !!bis && bis >= von;
+
+  return (
+    <div className="space-y-4">
+      <Card className="p-5 space-y-4">
+        <p className="text-sm font-semibold">Ferien / Frei eintragen</p>
+        <p className="text-xs text-muted-foreground">
+          Die Tage von Montag bis Freitag in diesem Zeitraum senken das Soll in der Lohnabrechnung und der Stundenauswertung. Feiertage zählen nicht doppelt.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <Label className="text-xs">Mitarbeiter</Label>
+            <Select value={maId} onValueChange={setMaId}>
+              <SelectTrigger className="mt-1"><SelectValue placeholder="Auswählen…" /></SelectTrigger>
+              <SelectContent>
+                {mitarbeiter.map((m) => <SelectItem key={m.id} value={m.id}>{m.vorname} {m.nachname}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label className="text-xs">Art</Label>
+            <Select value={art} onValueChange={setArt}>
+              <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {ABWESENHEIT_ARTEN.map((a) => <SelectItem key={a.art} value={a.art}>{a.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label className="text-xs">Von</Label>
+            <Input type="date" value={von} onChange={(e) => { setVon(e.target.value); if (bis < e.target.value) setBis(e.target.value); }} className="mt-1" />
+          </div>
+          <div>
+            <Label className="text-xs">Bis (inklusive)</Label>
+            <Input type="date" value={bis} min={von} onChange={(e) => setBis(e.target.value)} className="mt-1" />
+          </div>
+        </div>
+        <div>
+          <Label className="text-xs">Notiz (optional)</Label>
+          <Input value={notiz} onChange={(e) => setNotiz(e.target.value)} placeholder="z.B. Sommerferien" className="mt-1" />
+        </div>
+        <Button onClick={() => addMut.mutate()} disabled={!canSave || addMut.isPending} className="w-full text-white" style={{ background: "hsl(var(--primary))" }}>
+          <Plus className="w-4 h-4 mr-2" />Speichern
+        </Button>
+        {!canSave && (
+          <p className="text-xs text-amber-600 text-center">
+            {!maId ? "⚠ Bitte Mitarbeiter wählen" : "⚠ Das Bis-Datum darf nicht vor dem Von-Datum liegen"}
+          </p>
+        )}
+      </Card>
+
+      <Card className="p-5 space-y-3">
+        <p className="text-sm font-semibold">Eingetragene Abwesenheiten</p>
+        {isLoading ? (
+          <Skeleton className="h-16 w-full" />
+        ) : liste.length === 0 ? (
+          <p className="text-sm text-muted-foreground text-center py-4">Noch keine Einträge.</p>
+        ) : (
+          <div className="space-y-2">
+            {liste.map((a) => (
+              <div key={a.id} className="flex items-center justify-between gap-3 rounded-lg border bg-card p-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-semibold">{a.mitarbeiter}</span>
+                    <span className="text-xs bg-muted px-2 py-0.5 rounded">{abwesenheitLabel(a.art)}</span>
+                    <span className="text-xs text-muted-foreground">{a.von} bis {a.bis}</span>
+                  </div>
+                  {a.notiz && <p className="text-xs text-muted-foreground mt-1 truncate">{a.notiz}</p>}
+                </div>
+                <button onClick={() => delMut.mutate(a.id)} className="text-muted-foreground hover:text-destructive shrink-0" title="Eintrag löschen">
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
     </div>
   );
 }
@@ -853,7 +1028,7 @@ export default function Zeiterfassung() {
         </div>
         <div>
           <h1 className="text-xl font-bold" style={{ fontFamily: "var(--font-display)" }}>Zeiterfassung</h1>
-          <p className="text-sm text-muted-foreground">Ein-/Ausstempeln &amp; manuelle Buchung</p>
+          <p className="text-sm text-muted-foreground">Ein-/Ausstempeln, manuelle Buchung &amp; Ferien</p>
         </div>
       </div>
 
@@ -871,12 +1046,15 @@ export default function Zeiterfassung() {
         </Card>
       ) : (
         <Tabs defaultValue="stempeluhr">
-          <TabsList className="w-full grid grid-cols-2">
+          <TabsList className="w-full grid grid-cols-3">
             <TabsTrigger value="stempeluhr" className="flex flex-col sm:flex-row items-center gap-1 text-xs h-auto py-2">
               <LogIn className="h-3.5 w-3.5" /><span>Stempeluhr</span>
             </TabsTrigger>
             <TabsTrigger value="manuell" className="flex flex-col sm:flex-row items-center gap-1 text-xs h-auto py-2">
               <Plus className="h-3.5 w-3.5" /><span>Manuell</span>
+            </TabsTrigger>
+            <TabsTrigger value="abwesenheiten" className="flex flex-col sm:flex-row items-center gap-1 text-xs h-auto py-2">
+              <CalendarOff className="h-3.5 w-3.5" /><span>Ferien / Frei</span>
             </TabsTrigger>
           </TabsList>
 
@@ -886,6 +1064,10 @@ export default function Zeiterfassung() {
 
           <TabsContent value="manuell" className="mt-4">
             <ManuelleErfassung auftraege={auftraege} mitarbeiter={mitarbeiter} />
+          </TabsContent>
+
+          <TabsContent value="abwesenheiten" className="mt-4">
+            <AbwesenheitenVerwaltung mitarbeiter={mitarbeiter} />
           </TabsContent>
         </Tabs>
       )}
