@@ -931,6 +931,7 @@ function MobileQuickStrip({
   const [maId, setMaId] = useState(mitarbeiter[0]?.id || "");
   const [auftragId, setAuftragId] = useState<string>("none");
   const [ort, setOrt] = useState<string>("Werkstatt");
+  const [leistungsart, setLeistungsart] = useState<string>("100");
 
   const selectedMa = mitarbeiter.find((m) => m.id === maId);
   const maName = selectedMa ? `${selectedMa.vorname} ${selectedMa.nachname}` : "";
@@ -953,6 +954,7 @@ function MobileQuickStrip({
         beschreibung: "Tagesarbeitszeit",
         ort: ort || null,
         maschinenpark: null,
+        leistungsart,
       }),
     onSuccess: () => {
       refetch();
@@ -1032,6 +1034,16 @@ function MobileQuickStrip({
             </SelectContent>
           </Select>
         </div>
+
+        {!isActive && (
+          <div className="mb-2 space-y-2">
+            <LeistungsartSelect value={leistungsart} onChange={setLeistungsart} />
+            <AbwesenheitHinweis mitarbeiterName={maName} datum={heuteCH()} />
+          </div>
+        )}
+        {isActive && aktiverStempel?.leistungsart && aktiverStempel.leistungsart !== "100" && (
+          <p className="text-xs text-muted-foreground mb-2">{leistungsartLabel(aktiverStempel.leistungsart)}</p>
+        )}
 
         <button
           onClick={() => isActive ? ausMut.mutate() : einMut.mutate()}
