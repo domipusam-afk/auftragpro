@@ -2011,8 +2011,10 @@ export async function registerRoutes(
       "free":         `left:${wmOffX}%;top:${wmOffY}%;${wmW};transform:translate(-${wmOffX}%,-${wmOffY}%)`,
     };
     const wmStyle = wmPosMap[wmPos] || wmPosMap["bottom"];
-    const wmHtml = wmUrl ? `<div style="position:absolute;${wmStyle};z-index:0;pointer-events:none;">
-      <img src="${wmUrl}" style="opacity:${wmOpacity};${wmPos==="full"?"width:100%;height:100%;object-fit:cover":"width:100%;object-fit:contain"};max-width:none;display:block;" /></div>` : "";
+    // Aeusserer Rahmen: genau so gross wie der Body, schneidet ueberstehende Teile ab.
+    // Damit kann das Wasserzeichen nie eine leere Zusatzseite erzwingen.
+    const wmHtml = wmUrl ? `<div style="position:absolute;top:0;left:0;width:100%;height:100%;overflow:hidden;z-index:0;pointer-events:none;"><div style="position:absolute;${wmStyle};">
+      <img src="${wmUrl}" style="opacity:${wmOpacity};${wmPos==="full"?"width:100%;height:100%;object-fit:cover":"width:100%;object-fit:contain"};max-width:none;display:block;" /></div></div>` : "";
 
     // Meta-Zeilen (VOR headerHtml, da Design A metaHtml im Header braucht)
     const datumLabel = data.titel === "RECHNUNG" ? "Rechnungsdatum:" : data.titel === "OFFERTE" ? "Offertendatum:" : data.titel === "MAHNUNG" ? "Mahndatum:" : "Datum:";
@@ -2200,6 +2202,9 @@ export async function registerRoutes(
       const anrede = data.anrede || "";
       const name = data.empfaenger || "";
       if (!name) return "";
+      // Interne Abrechnungen sind kein Brief: keine "Sehr geehrte/r"-Anrede
+      if (data.titel === "STUNDENABRECHNUNG") return `Stundenabrechnung für ${name}`;
+      if (data.titel === "LOHNABRECHNUNG") return `Lohnabrechnung für ${name}`;
       if (/^herr/i.test(anrede)) return `Sehr geehrter Herr ${name}`;
       if (/^frau/i.test(anrede)) return `Sehr geehrte Frau ${name}`;
       return `Sehr geehrte/r ${name}`;
@@ -5672,7 +5677,7 @@ export async function registerRoutes(
             <tr>
               <td style="padding:6px 6px;border-bottom:1px solid #eee;white-space:nowrap;">${abrEsc(abrDatum(r.datum))}</td>
               <td style="padding:6px 6px;border-bottom:1px solid #eee;">${abrEsc(r.mitarbeiter || "")}</td>
-              <td style="padding:6px 6px;border-bottom:1px solid #eee;">${abrEsc(String(r.beschreibung || "").slice(0, 80))}</td>
+              <td style="padding:6px 6px;border-bottom:1px solid #eee;">${abrEsc(String(r.beschreibung || "").trim().slice(0, 80) || (r.ort ? (r.ort === "Werkstatt" && r.maschinenpark ? `Werkstatt · ${r.maschinenpark}` : String(r.ort)) : "–"))}</td>
               <td style="padding:6px 6px;border-bottom:1px solid #eee;white-space:nowrap;">${abrEsc(abrZeit(r.start_zeit))}${r.start_zeit || r.end_zeit ? " - " : ""}${abrEsc(abrZeit(r.end_zeit))}</td>
               <td style="padding:6px 6px;border-bottom:1px solid #eee;text-align:right;white-space:nowrap;">${abrStd(r.dauer_minuten || 0)}</td>
             </tr>`).join("");
@@ -5686,7 +5691,7 @@ export async function registerRoutes(
             </tr></thead>
             <tbody>${zeilenHtml || `<tr><td colspan="5" style="padding:10px 6px;color:#888;">Keine Eintr&auml;ge im gew&auml;hlten Zeitraum.</td></tr>`}</tbody>
             <tfoot><tr>
-              <td colspan="4" style="padding:8px 6px;border-top:2px solid #333;font-weight:700;">Total (${totalMin} Min.)</td>
+              <td colspan="4" style="padding:8px 6px;border-top:2px solid #333;font-weight:700;">Total</td>
               <td style="padding:8px 6px;border-top:2px solid #333;font-weight:700;text-align:right;white-space:nowrap;">${totalStd.toFixed(2)}</td>
             </tr></tfoot>
           </table>
