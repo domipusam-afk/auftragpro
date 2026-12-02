@@ -225,11 +225,11 @@ export function ferienGuthaben(
 // ─── Lohnabzüge (Arbeitnehmeranteil) ─────────────────────────────────────────
 // Gesetzliche Standardsätze 2026 (BSV): AHV 4,35 %, IV 0,7 %, EO 0,25 %, ALV 1,1 %.
 // Die Liste ist in den Einstellungen änderbar (Schlüssel "lohnabzuege", eine Zeile pro Abzug: "Name; Prozent").
-export type LohnAbzugDef = { key: string; label: string; rate: number };
+export type LohnAbzugDef = { key: string; label: string; rate: number; fix?: number };
 
 export const STANDARD_LOHNABZUEGE_TEXT = "AHV; 4,35\nIV; 0,7\nEO; 0,25\nALV; 1,1";
 
-// Text "Name; Prozent" pro Zeile -> Liste. Ungültige Zeilen werden ignoriert.
+// Text "Name; Prozent" oder "Name; 164,45 CHF" (fester Monatsbetrag) pro Zeile -> Liste. Ungültige Zeilen werden ignoriert.
 export function parseLohnabzuege(text: string | null | undefined): LohnAbzugDef[] {
   const out: LohnAbzugDef[] = [];
   const keys = new Set<string>();
@@ -239,12 +239,17 @@ export function parseLohnabzuege(text: string | null | undefined): LohnAbzugDef[
     const i = t.lastIndexOf(";");
     if (i < 1) continue;
     const label = t.slice(0, i).trim();
-    const pct = parseFloat(t.slice(i + 1).trim().replace("%", "").replace(",", "."));
-    if (!label || !Number.isFinite(pct) || pct <= 0 || pct > 50) continue;
+    const rest = t.slice(i + 1).trim();
+    const istFix = /chf|fr\.?|sfr/i.test(rest);
+    const zahl = parseFloat(rest.replace(/chf|fr\.?|sfr|%/gi, "").replace(/['\s]/g, "").replace(",", "."));
+    if (!label || !Number.isFinite(zahl) || zahl <= 0) continue;
+    if (!istFix && zahl > 50) continue;
+    if (istFix && zahl > 100000) continue;
     let key = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "abzug";
     while (keys.has(key)) key += "_";
     keys.add(key);
-    out.push({ key, label, rate: Math.round(pct * 1000) / 100000 });
+    if (istFix) out.push({ key, label, rate: 0, fix: Math.round(zahl * 100) / 100 });
+    else out.push({ key, label, rate: Math.round(zahl * 100000) / 10000000 });
   }
   return out;
 }

@@ -5805,9 +5805,9 @@ export async function registerRoutes(
     const dreizehnter = rundeRappen(Number(p.dreizehnterBetrag) || 0);
     const bruttoTotal = rundeRappen(bruttoBasis + dreizehnter);
     const bvgRate = Number(p.bvgProzent) > 0 ? Number(p.bvgProzent) / 100 : 0;
-    const alleAbzuege: Array<{ key: string; label: string; rate: number }> = [...(p.abzugsliste ?? lohnabzuegeAusEinstellung(null))];
+    const alleAbzuege: Array<{ key: string; label: string; rate: number; fix?: number }> = [...(p.abzugsliste ?? lohnabzuegeAusEinstellung(null))];
     if (bvgRate > 0) alleAbzuege.push({ key: "bvg", label: "BVG (Pensionskasse)", rate: bvgRate });
-    const abzuege = alleAbzuege.map((a) => ({ key: a.key, label: a.label, rate: a.rate, betrag: rundeRappen(bruttoTotal * a.rate) }));
+    const abzuege = alleAbzuege.map((a) => ({ key: a.key, label: a.label, rate: a.rate, fix: a.fix ?? null, betrag: a.fix != null ? rundeRappen(a.fix) : rundeRappen(bruttoTotal * a.rate) }));
     const abzuegeTotal = rundeRappen(abzuege.reduce((s, a) => s + a.betrag, 0));
     const netto = rundeRappen(bruttoTotal - abzuegeTotal);
     return { lohnart: monat ? "monat" : "stunde", bruttoBasis, dreizehnter, bruttoTotal, abzuege, abzuegeTotal, netto };
@@ -5867,7 +5867,7 @@ export async function registerRoutes(
     const chf = (n: number) => `CHF ${n.toLocaleString("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const zeile = (l: string, w: string, o: { fett?: boolean; grau?: boolean } = {}) =>
       `<tr><td style="padding:5px 10px;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${l}</td><td style="padding:5px 10px;text-align:right;white-space:nowrap;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${w}</td></tr>`;
-    const abzugZeilen = lohn.abzuege.map((a) => zeile(`- ${abrEsc(a.label)} (${(a.rate * 100).toLocaleString("de-CH", { maximumFractionDigits: 2 })}%)`, `- ${chf(a.betrag)}`, { grau: true })).join("");
+    const abzugZeilen = lohn.abzuege.map((a) => zeile(`- ${abrEsc(a.label)}${a.fix != null ? "" : ` (${(a.rate * 100).toLocaleString("de-CH", { maximumFractionDigits: 3 })}%)`}`, `- ${chf(a.betrag)}`, { grau: true })).join("");
     const istMonat = lohnart === "monat";
     const vorz = diff >= 0 ? "+" : "-";
     const basisZeilen = istMonat

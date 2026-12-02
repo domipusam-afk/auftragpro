@@ -274,7 +274,7 @@ export default function Lohnabrechnung() {
                 {abzuegeDetails.map(a => (
                   <div key={a.key} className="flex justify-between text-sm">
                     <span className="text-muted-foreground">
-                      - {a.label} ({(a.rate * 100).toLocaleString("de-CH", { maximumFractionDigits: 2 })}%)
+                      - {a.label}{a.fix != null ? "" : ` (${(a.rate * 100).toLocaleString("de-CH", { maximumFractionDigits: 3 })}%)`}
                     </span>
                     <span className="tabular-nums text-red-600 dark:text-red-400">
                       CHF -{fmt(a.betrag)}
