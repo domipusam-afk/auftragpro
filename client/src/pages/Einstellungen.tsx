@@ -1,4 +1,4 @@
-import { feiertageThurgau, parseFeiertage } from "@shared/arbeitszeit";
+import { feiertageThurgau, parseFeiertage, parseLohnabzuege, STANDARD_LOHNABZUEGE_TEXT } from "@shared/arbeitszeit";
 import { useRef, useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -371,6 +371,9 @@ function ArbeitszeitTab({ settings }: { settings: EinstellungMap }) {
   const [wochenstundenInput, setWochenstundenInput] = useState(wochenstundenWert);
   const [ferienanspruchInput, setFerienanspruchInput] = useState(ferienanspruchWert);
   const [dreizehnterMonatInput, setDreizehnterMonatInput] = useState(settings.dreizehnter_monat || "11");
+  const [abzuegeInput, setAbzuegeInput] = useState(settings.lohnabzuege ?? STANDARD_LOHNABZUEGE_TEXT);
+  const abzuegeVorschau = parseLohnabzuege(abzuegeInput);
+  const abzuegeSumme = abzuegeVorschau.reduce((s, a) => s + a.rate * 100, 0);
   const [feiertageInput, setFeiertageInput] = useState(settings.feiertage || "");
   const [feiertageJahr, setFeiertageJahr] = useState(String(new Date().getFullYear()));
 
@@ -392,6 +395,7 @@ function ArbeitszeitTab({ settings }: { settings: EinstellungMap }) {
       await apiRequest("PUT", "/api/einstellungen/ferienanspruch", { wert: ferienanspruchInput });
       await apiRequest("PUT", "/api/einstellungen/feiertage", { wert: feiertageInput.trim() });
       await apiRequest("PUT", "/api/einstellungen/dreizehnter_monat", { wert: dreizehnterMonatInput });
+      await apiRequest("PUT", "/api/einstellungen/lohnabzuege", { wert: abzuegeInput.trim() });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/einstellungen"] });
@@ -447,6 +451,30 @@ function ArbeitszeitTab({ settings }: { settings: EinstellungMap }) {
         </select>
         <p className="text-xs text-muted-foreground">
           Der 13. Monatslohn erscheint nur in der Lohnabrechnung dieses Monats. Aktivieren kannst du ihn pro Mitarbeiter in der Mitarbeiterakte.
+        </p>
+      </div>
+      <div className="mt-6 max-w-md space-y-2">
+        <Label className="text-xs text-muted-foreground">Lohnabzüge (Anteil Mitarbeiter, in % vom Brutto)</Label>
+        <p className="text-xs text-muted-foreground">
+          Eine Zeile pro Abzug: Name; Prozent. Vorgegeben sind die gesetzlichen Sätze 2026 (AHV 4,35, IV 0,7, EO 0,25, ALV 1,1). Hier ergänzt du zum Beispiel die Nichtberufsunfall-Versicherung (UVG NBU) mit dem Satz deiner Police. BVG trägst du pro Mitarbeiter in der Mitarbeiterakte ein.
+        </p>
+        <textarea
+          className="w-full min-h-[110px] rounded-md border bg-background px-3 py-2 text-sm font-mono"
+          value={abzuegeInput}
+          onChange={(e) => setAbzuegeInput(e.target.value)}
+          placeholder={"AHV; 4,35\nUVG NBU; 1,2"}
+          data-testid="input-lohnabzuege"
+        />
+        <div className="flex items-center justify-between gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => setAbzuegeInput(STANDARD_LOHNABZUEGE_TEXT)} data-testid="button-abzuege-standard">
+            Gesetzliche Sätze einsetzen
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            {abzuegeVorschau.length} Abzüge · zusammen {abzuegeSumme.toLocaleString("de-CH", { maximumFractionDigits: 3 })} %
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Quelle: Beitragssätze 2026 laut BSV (AHV/IV/EO 5,3 % und ALV 1,1 % bis 148'200 Franken Jahreslohn). Die ALV-Obergrenze und Lohnstufen rechnet das Programm nicht.
         </p>
       </div>
       <div className="mt-6 max-w-md space-y-2">

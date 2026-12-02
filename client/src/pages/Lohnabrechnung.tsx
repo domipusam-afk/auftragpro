@@ -295,7 +295,7 @@ export default function Lohnabrechnung() {
               </div>
 
               <p className="text-xs text-muted-foreground pt-1">
-                Abzüge total: CHF {fmt(abzuegeTotal)} (Richtwerte AHV/IV/EO/ALV{vorschau?.bvg_prozent ? ` und BVG ${Number(vorschau.bvg_prozent).toLocaleString("de-CH")} %` : ", ohne BVG"}, ohne UVG)
+                Abzüge total: CHF {fmt(abzuegeTotal)} (Richtwerte laut Einstellungen{vorschau?.bvg_prozent ? ` und BVG ${Number(vorschau.bvg_prozent).toLocaleString("de-CH")} %` : ", ohne BVG"})
               </p>
             </Card>
           )}

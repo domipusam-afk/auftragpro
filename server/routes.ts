@@ -14,7 +14,7 @@ import { setLegacySessionCookie } from "./legacy-session";
 import { getAuthMode } from "./auth-context"; import { STATUS_GESAMT_EXCLUDED, STATUS_IN_BEARBEITUNG } from "../shared/dashboardStatus";
 import { createDownloadToken, validateAndConsumeDownloadToken } from "./download-tokens";
 import { isRoutePolicyAllowed, matchRoutePolicy } from "./route-policy";
-import { leistungsartLabel, zaehltAlsArbeit, sollStundenMitAbwesenheit, parseFeiertage, arbeitstageImMonat, normalisiereLeistungsart, summiereMinuten, ABWESENHEIT_ARTEN, dreizehnterBetrag } from "../shared/arbeitszeit";
+import { leistungsartLabel, zaehltAlsArbeit, sollStundenMitAbwesenheit, parseFeiertage, arbeitstageImMonat, normalisiereLeistungsart, summiereMinuten, ABWESENHEIT_ARTEN, dreizehnterBetrag, lohnabzuegeAusEinstellung, type LohnAbzugDef } from "../shared/arbeitszeit";
 import {
   isDashboardReminderSettingId,
   isDashboardWidgetId,
@@ -5796,21 +5796,16 @@ export async function registerRoutes(
   }
 
   // ─── Gemeinsame Lohnrechnung (Vorschau und PDF rechnen identisch) ───────────
-  // Abzugssaetze Arbeitnehmer (Richtwerte): AHV 5.3, IV 1.4, EO 0.5, ALV 1.1 Prozent.
-  const LOHN_ABZUEGE = [
-    { key: "ahv", label: "AHV", rate: 0.053 },
-    { key: "iv",  label: "IV",  rate: 0.014 },
-    { key: "eo",  label: "EO",  rate: 0.005 },
-    { key: "alv", label: "ALV", rate: 0.011 },
-  ] as const;
+  // Abzugssaetze Arbeitnehmer: in den Einstellungen aenderbar (Schluessel "lohnabzuege"),
+  // ohne Einstellung gelten die gesetzlichen Standardsaetze AHV 4.35, IV 0.7, EO 0.25, ALV 1.1 Prozent.
   const rundeRappen = (n: number) => Math.round(n * 100) / 100;
-  function berechneLohn(p: { lohnart: string; totalStd: number; stundenansatz: number; monatslohnBrutto: number; dreizehnterBetrag: number; bvgProzent?: number }) {
+  function berechneLohn(p: { lohnart: string; totalStd: number; stundenansatz: number; monatslohnBrutto: number; dreizehnterBetrag: number; bvgProzent?: number; abzugsliste?: LohnAbzugDef[] }) {
     const monat = p.lohnart === "monat";
     const bruttoBasis = rundeRappen(monat ? (Number(p.monatslohnBrutto) || 0) : p.totalStd * (Number(p.stundenansatz) || 0));
     const dreizehnter = rundeRappen(Number(p.dreizehnterBetrag) || 0);
     const bruttoTotal = rundeRappen(bruttoBasis + dreizehnter);
     const bvgRate = Number(p.bvgProzent) > 0 ? Number(p.bvgProzent) / 100 : 0;
-    const alleAbzuege: Array<{ key: string; label: string; rate: number }> = [...LOHN_ABZUEGE];
+    const alleAbzuege: Array<{ key: string; label: string; rate: number }> = [...(p.abzugsliste ?? lohnabzuegeAusEinstellung(null))];
     if (bvgRate > 0) alleAbzuege.push({ key: "bvg", label: "BVG (Pensionskasse)", rate: bvgRate });
     const abzuege = alleAbzuege.map((a) => ({ key: a.key, label: a.label, rate: a.rate, betrag: rundeRappen(bruttoTotal * a.rate) }));
     const abzuegeTotal = rundeRappen(abzuege.reduce((s, a) => s + a.betrag, 0));
@@ -5852,7 +5847,7 @@ export async function registerRoutes(
     const dreizehnterInfo = dreizehnterBetrag(monatslohnBrutto, jahrN, ma?.eintrittsdatum);
     const dreizehnterFaellig = dreizehnterAktiv && monatN === auszahlungsmonat;
     const bvgProzent = Number(ma?.bvg_prozent) > 0 ? Number(ma.bvg_prozent) : 0;
-    const lohn = berechneLohn({ lohnart, totalStd, stundenansatz: ansatz, monatslohnBrutto, dreizehnterBetrag: dreizehnterFaellig ? dreizehnterInfo.betrag : 0, bvgProzent });
+    const lohn = berechneLohn({ lohnart, totalStd, stundenansatz: ansatz, monatslohnBrutto, dreizehnterBetrag: dreizehnterFaellig ? dreizehnterInfo.betrag : 0, bvgProzent, abzugsliste: lohnabzuegeAusEinstellung(sMap.lohnabzuege) });
     const feiertage = parseFeiertage(sMap.feiertage);
     const { data: abwRows } = await supabase.from("abwesenheiten").select("von,bis,art")
       .eq("tenant_id", identity.tenantId).eq("mitarbeiter", String(mitarbeiter_name).trim())
@@ -5898,7 +5893,7 @@ export async function registerRoutes(
               <tr style="background:#f3f0ec;"><td style="padding:9px 10px;font-weight:700;font-size:11pt;">Nettolohn</td><td style="padding:9px 10px;text-align:right;font-weight:700;font-size:11pt;white-space:nowrap;">${chf(lohn.netto)}</td></tr>
             </tbody>
           </table>
-          <div style="font-size:7.5pt;color:#888;margin-top:6px;">${lohn.abzuege.some((a) => a.key === "bvg") ? "Die Abzuege sind Richtwerte (AHV/IV/EO/ALV) plus der hinterlegte BVG-Prozentsatz. Weitere Abzuege wie UVG sind nicht enthalten." : "Die Abzuege sind Richtwerte (AHV/IV/EO/ALV). Weitere Abzuege wie BVG oder UVG sind nicht enthalten."}${istMonat ? " Der Monatslohn ist unabhaengig von den gearbeiteten Stunden." : ""}</div>
+          <div style="font-size:7.5pt;color:#888;margin-top:6px;">${lohn.abzuege.some((a) => a.key === "bvg") ? "Die Abzuege sind Richtwerte laut hinterlegten Saetzen (Einstellungen) plus der BVG-Prozentsatz des Mitarbeiters." : "Die Abzuege sind Richtwerte laut hinterlegten Saetzen (Einstellungen). BVG ist nicht hinterlegt."}${istMonat ? " Der Monatslohn ist unabhaengig von den gearbeiteten Stunden." : ""}</div>
         </div>`;
   }
 
