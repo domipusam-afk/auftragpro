@@ -17,6 +17,7 @@ interface Mitarbeiter {
   nachname: string;
   stundensatz: number;
   status: string;
+  pensum_prozent?: number | null;
 }
 
 interface Zeiteintrag {
@@ -39,9 +40,9 @@ function getWorkdaysInMonth(year: number, month: number): number {
   return count;
 }
 
-// Soll-Stunden: Arbeitstage / 5 * Wochenstunden
-function getSollStunden(workdays: number, wochenstunden: number): number {
-  return Math.round((workdays / 5) * wochenstunden * 10) / 10;
+// Soll-Stunden: Arbeitstage / 5 * Wochenstunden * Pensum (gleiche Formel wie auf dem Server)
+function getSollStunden(workdays: number, wochenstunden: number, pensumProzent = 100): number {
+  return Math.round((workdays / 5) * wochenstunden * (pensumProzent / 100) * 10) / 10;
 }
 
 export default function Stundenauswertung() {
@@ -101,10 +102,11 @@ export default function Stundenauswertung() {
       );
       const istMinuten = myZeit.reduce((s, z) => s + (z.dauer_minuten || 0), 0);
       const istStunden = istMinuten / 60;
-      const sollStunden = getSollStunden(workdays, wochenstunden);
+      const pensum = Number(ma.pensum_prozent) > 0 ? Number(ma.pensum_prozent) : 100;
+      const sollStunden = getSollStunden(workdays, wochenstunden, pensum);
       const diffStunden = istStunden - sollStunden;
       const pct = sollStunden > 0 ? Math.min((istStunden / sollStunden) * 100, 100) : 0;
-      return { ma, name, istStunden, sollStunden, diffStunden, pct, eintraege: myZeit.length };
+      return { ma, name, istStunden, sollStunden, diffStunden, pct, pensum, eintraege: myZeit.length };
     });
 
   const totalIst = stats.reduce((s, r) => s + r.istStunden, 0);
@@ -166,7 +168,7 @@ export default function Stundenauswertung() {
         <Card className="p-4">
           <p className="text-xs text-muted-foreground">Arbeitstage</p>
           <p className="text-3xl font-bold mt-1">{workdays}</p>
-          <p className="text-xs text-muted-foreground mt-1">Soll/Person: {getSollStunden(workdays, wochenstunden)} h</p>
+          <p className="text-xs text-muted-foreground mt-1">Soll bei 100%: {getSollStunden(workdays, wochenstunden)} h</p>
         </Card>
         <Card className="p-4">
           <p className="text-xs text-muted-foreground">Erfasste Stunden (Gesamt)</p>
@@ -174,7 +176,7 @@ export default function Stundenauswertung() {
         </Card>
         <Card className="p-4">
           <p className="text-xs text-muted-foreground">Soll Gesamt</p>
-          <p className="text-3xl font-bold mt-1">{totalSoll} h</p>
+          <p className="text-3xl font-bold mt-1">{totalSoll.toFixed(1)} h</p>
           <p className={cn("text-xs mt-1 font-medium", totalIst - totalSoll >= 0 ? "text-green-600" : "text-red-600")}>
             {totalIst - totalSoll >= 0 ? "+" : ""}{(totalIst - totalSoll).toFixed(1)} h
           </p>
@@ -195,12 +197,12 @@ export default function Stundenauswertung() {
           <p className="text-sm text-muted-foreground text-center py-8">Keine Mitarbeiter gefunden.</p>
         ) : (
           <div className="space-y-4">
-            {stats.map(({ ma, name, istStunden, sollStunden, diffStunden, pct, eintraege }) => (
+            {stats.map(({ ma, name, istStunden, sollStunden, diffStunden, pct, pensum, eintraege }) => (
               <div key={ma.id} className="space-y-1">
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0">
                     <p className="font-medium text-sm truncate">{name}</p>
-                    <p className="text-xs text-muted-foreground">{(ma as any).position || "—"} · {eintraege} Einträge</p>
+                    <p className="text-xs text-muted-foreground">{(ma as any).position || "—"} · {eintraege} Einträge{pensum < 100 ? ` · Pensum ${pensum}%` : ""}</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="text-right">
@@ -234,7 +236,7 @@ export default function Stundenauswertung() {
                 </div>
                 <div className="flex justify-between text-xs text-muted-foreground">
                   <span>Ist: {istStunden.toFixed(1)} h</span>
-                  <span>Soll: {sollStunden} h ({pct.toFixed(0)}%)</span>
+                  <span>Soll: {sollStunden.toFixed(1)} h ({pct.toFixed(0)}%)</span>
                 </div>
               </div>
             ))}
