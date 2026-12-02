@@ -8,6 +8,7 @@ import { BarChart2, ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { downloadPdf } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
+import { arbeitstageImMonat, sollStundenMonat, parseFeiertage } from "@shared/arbeitszeit";
 
 const openPdfInTab = (url: string, filename = "dokument.pdf") => { downloadPdf(url, filename); };
 
@@ -30,20 +31,6 @@ interface Zeiteintrag {
   beschreibung?: string;
 }
 
-function getWorkdaysInMonth(year: number, month: number): number {
-  const days = new Date(year, month + 1, 0).getDate();
-  let count = 0;
-  for (let d = 1; d <= days; d++) {
-    const day = new Date(year, month, d).getDay();
-    if (day !== 0 && day !== 6) count++;
-  }
-  return count;
-}
-
-// Soll-Stunden: Arbeitstage / 5 * Wochenstunden * Pensum (gleiche Formel wie auf dem Server)
-function getSollStunden(workdays: number, wochenstunden: number, pensumProzent = 100): number {
-  return Math.round((workdays / 5) * wochenstunden * (pensumProzent / 100) * 10) / 10;
-}
 
 export default function Stundenauswertung() {
   const now = new Date();
@@ -62,12 +49,16 @@ export default function Stundenauswertung() {
   };
 
   const monthName = new Date(year, month, 1).toLocaleString("de-CH", { month: "long", year: "numeric" });
-  const workdays = getWorkdaysInMonth(year, month);
   // Wochenstunden aus Einstellungen (default 41h)
   const { data: einstellungenRaw = [] } = useQuery<{schluessel: string, wert: string}[]>({
     queryKey: ["/api/einstellungen"],
     queryFn: () => apiRequest("GET", "/api/einstellungen").then((r) => r.json()),
   });
+  const feiertage = useMemo(() => {
+    const e = einstellungenRaw.find((x) => x.schluessel === "feiertage");
+    return parseFeiertage(e?.wert);
+  }, [einstellungenRaw]);
+  const { arbeitstage: workdays, feiertageAmWerktag } = arbeitstageImMonat(year, month + 1, feiertage);
   const wochenstunden = useMemo(() => {
     const e = einstellungenRaw.find((x) => x.schluessel === "wochenstunden");
     return e ? parseFloat(e.wert) || 41 : 41;
@@ -103,7 +94,7 @@ export default function Stundenauswertung() {
       const istMinuten = myZeit.reduce((s, z) => s + (z.dauer_minuten || 0), 0);
       const istStunden = istMinuten / 60;
       const pensum = Number(ma.pensum_prozent) > 0 ? Number(ma.pensum_prozent) : 100;
-      const sollStunden = getSollStunden(workdays, wochenstunden, pensum);
+      const sollStunden = sollStundenMonat(year, month + 1, wochenstunden, pensum, feiertage);
       const diffStunden = istStunden - sollStunden;
       const pct = sollStunden > 0 ? Math.min((istStunden / sollStunden) * 100, 100) : 0;
       return { ma, name, istStunden, sollStunden, diffStunden, pct, pensum, eintraege: myZeit.length };
@@ -168,7 +159,7 @@ export default function Stundenauswertung() {
         <Card className="p-4">
           <p className="text-xs text-muted-foreground">Arbeitstage</p>
           <p className="text-3xl font-bold mt-1">{workdays}</p>
-          <p className="text-xs text-muted-foreground mt-1">Soll bei 100%: {getSollStunden(workdays, wochenstunden)} h</p>
+          <p className="text-xs text-muted-foreground mt-1">Soll bei 100%: {sollStundenMonat(year, month + 1, wochenstunden, 100, feiertage)} h{feiertageAmWerktag > 0 ? ` (ohne ${feiertageAmWerktag} Feiertag${feiertageAmWerktag > 1 ? "e" : ""})` : ""}</p>
         </Card>
         <Card className="p-4">
           <p className="text-xs text-muted-foreground">Erfasste Stunden (Gesamt)</p>

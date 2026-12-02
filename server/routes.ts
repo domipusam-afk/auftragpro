@@ -14,6 +14,7 @@ import { setLegacySessionCookie } from "./legacy-session";
 import { getAuthMode } from "./auth-context"; import { STATUS_GESAMT_EXCLUDED, STATUS_IN_BEARBEITUNG } from "../shared/dashboardStatus";
 import { createDownloadToken, validateAndConsumeDownloadToken } from "./download-tokens";
 import { isRoutePolicyAllowed, matchRoutePolicy } from "./route-policy";
+import { sollStundenMonat, parseFeiertage, arbeitstageImMonat } from "../shared/arbeitszeit";
 import {
   isDashboardReminderSettingId,
   isDashboardWidgetId,
@@ -5718,17 +5719,6 @@ export async function registerRoutes(
     { key: "alv", label: "ALV", rate: 0.011 },
   ] as const;
   const rundeRappen = (n: number) => Math.round(n * 100) / 100;
-  // Arbeitstage Mo-Fr eines Monats (monat 1-12)
-  const arbeitstageImMonat = (jahr: number, monat: number) => {
-    const tage = new Date(jahr, monat, 0).getDate();
-    let c = 0;
-    for (let d = 1; d <= tage; d++) { const wd = new Date(jahr, monat - 1, d).getDay(); if (wd !== 0 && wd !== 6) c++; }
-    return c;
-  };
-  // Soll-Stunden: Arbeitstage / 5 * Wochenstunden * Pensum
-  const sollStundenMonat = (jahr: number, monat: number, wochenstunden: number, pensumProzent: number) =>
-    Math.round((arbeitstageImMonat(jahr, monat) / 5) * wochenstunden * (pensumProzent / 100) * 10) / 10;
-
   function berechneLohn(p: { lohnart: string; totalStd: number; stundenansatz: number; monatslohnBrutto: number; inkl13: boolean }) {
     const monat = p.lohnart === "monat";
     const bruttoBasis = rundeRappen(monat ? (Number(p.monatslohnBrutto) || 0) : p.totalStd * (Number(p.stundenansatz) || 0));
@@ -5765,9 +5755,11 @@ export async function registerRoutes(
     // Stundenlohn: Wert aus der Eingabe (optional), sonst nichts erfinden
     const ansatz = Number(stundenansatz) || 0;
     const lohn = berechneLohn({ lohnart, totalStd, stundenansatz: ansatz, monatslohnBrutto, inkl13: !!inkl_dreizehnter });
-    const soll = sollStundenMonat(jahrN, monatN, wochenstunden, pensum);
+    const feiertage = parseFeiertage(sMap.feiertage);
+    const soll = sollStundenMonat(jahrN, monatN, wochenstunden, pensum, feiertage);
+    const feiertageImMonat = arbeitstageImMonat(jahrN, monatN, feiertage).feiertageAmWerktag;
     const diff = Math.round((totalStd - soll) * 10) / 10;
-    return { rows, totalMin, totalStd, ansatz, ma, lohnart, pensum, monatslohnBrutto, wochenstunden, soll, diff, lohn, sMap, monatN, jahrN };
+    return { rows, totalMin, totalStd, ansatz, ma, lohnart, pensum, monatslohnBrutto, wochenstunden, soll, diff, lohn, sMap, monatN, jahrN, feiertageImMonat };
   }
 
   function baueLohnTabelleHtml(d: { rows: any[]; mName: string; jahr: unknown; totalStd: number; ansatz: number; lohnart: string; soll: number; diff: number; pensum: number; inkl13: boolean; lohn: ReturnType<typeof berechneLohn> }): string {
@@ -5813,7 +5805,7 @@ export async function registerRoutes(
       res.json({
         lohnart: d.lohnart, pensum_prozent: d.pensum, monatslohn_brutto: d.monatslohnBrutto,
         wochenstunden: d.wochenstunden, ist_stunden: Math.round(d.totalStd * 100) / 100,
-        soll_stunden: d.soll, saldo_stunden: d.diff, eintraege: d.rows.length,
+        soll_stunden: d.soll, saldo_stunden: d.diff, feiertage_im_monat: d.feiertageImMonat, eintraege: d.rows.length,
         brutto_basis: d.lohn.bruttoBasis, dreizehnter: d.lohn.dreizehnter, brutto_total: d.lohn.bruttoTotal,
         abzuege: d.lohn.abzuege, abzuege_total: d.lohn.abzuegeTotal, netto: d.lohn.netto,
       });

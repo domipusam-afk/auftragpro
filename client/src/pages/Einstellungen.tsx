@@ -1,3 +1,4 @@
+import { feiertageThurgau, parseFeiertage } from "@shared/arbeitszeit";
 import { useRef, useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -369,11 +370,26 @@ function ArbeitszeitTab({ settings }: { settings: EinstellungMap }) {
   const ferienanspruchWert = settings.ferienanspruch || "20";
   const [wochenstundenInput, setWochenstundenInput] = useState(wochenstundenWert);
   const [ferienanspruchInput, setFerienanspruchInput] = useState(ferienanspruchWert);
+  const [feiertageInput, setFeiertageInput] = useState(settings.feiertage || "");
+  const [feiertageJahr, setFeiertageJahr] = useState(String(new Date().getFullYear()));
+
+  // Thurgauer Feiertage für ein Jahr zur Liste hinzufügen (bestehende Einträge bleiben)
+  const feiertageEintragen = () => {
+    const jahr = parseInt(feiertageJahr, 10);
+    if (!jahr || jahr < 2000 || jahr > 2100) return;
+    const vorhanden = new Set(parseFeiertage(feiertageInput));
+    const neu = feiertageThurgau(jahr).filter((f) => !vorhanden.has(f.datum));
+    const zeilen = feiertageInput.split(/\r?\n/).filter((z) => z.trim() !== "");
+    const alle = [...zeilen, ...neu.map((f) => `${f.datum} ${f.name}`)];
+    alle.sort();
+    setFeiertageInput(alle.join("\n"));
+  };
 
   const saveMut = useMutation({
     mutationFn: async () => {
       await apiRequest("PUT", "/api/einstellungen/wochenstunden", { wert: wochenstundenInput });
       await apiRequest("PUT", "/api/einstellungen/ferienanspruch", { wert: ferienanspruchInput });
+      await apiRequest("PUT", "/api/einstellungen/feiertage", { wert: feiertageInput.trim() });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/einstellungen"] });
@@ -389,7 +405,7 @@ function ArbeitszeitTab({ settings }: { settings: EinstellungMap }) {
         <h2 className="font-semibold" style={{ fontFamily: "var(--font-display)" }}>Arbeitszeit-Einstellungen</h2>
       </div>
       <p className="text-sm text-muted-foreground mb-4">
-        Wird für die Stundenauswertung (Soll-Stunden) verwendet.
+        Wird für die Stundenauswertung und die Lohnabrechnung (Soll-Stunden) verwendet.
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-md">
         <div className="space-y-1">
@@ -414,6 +430,32 @@ function ArbeitszeitTab({ settings }: { settings: EinstellungMap }) {
           />
           <p className="text-xs text-muted-foreground">Aktuell: <strong>{ferienanspruchWert} Tage/Jahr</strong></p>
         </div>
+      </div>
+      <div className="mt-6 max-w-md space-y-2">
+        <Label className="text-xs text-muted-foreground">Feiertage (kein Soll an diesen Tagen)</Label>
+        <p className="text-xs text-muted-foreground">
+          Ein Datum pro Zeile (JJJJ-MM-TT). Feiertage von Montag bis Freitag senken das Soll in der Lohnabrechnung und der Stundenauswertung.
+        </p>
+        <div className="flex items-center gap-2">
+          <Input
+            type="number" min="2000" max="2100" className="w-24"
+            value={feiertageJahr} onChange={(e) => setFeiertageJahr(e.target.value)}
+            data-testid="input-feiertage-jahr"
+          />
+          <Button type="button" variant="outline" size="sm" onClick={feiertageEintragen} data-testid="button-feiertage-thurgau">
+            Thurgau-Feiertage eintragen
+          </Button>
+        </div>
+        <textarea
+          className="w-full min-h-[160px] rounded-md border bg-background px-3 py-2 text-sm font-mono"
+          value={feiertageInput}
+          onChange={(e) => setFeiertageInput(e.target.value)}
+          placeholder="2026-12-25 Weihnachtstag"
+          data-testid="input-feiertage"
+        />
+        <p className="text-xs text-muted-foreground">
+          Quelle: Ruhetagsgesetz Thurgau (RB 822.9, § 1). Kantonsweit gelten Neujahr, 2. Januar, Karfreitag, Ostermontag, 1. Mai, Auffahrt, Pfingstmontag, 1. August, Weihnachtstag und 26. Dezember. Regionale Feiertage oder Betriebsferien trägst du selbst ein.
+        </p>
       </div>
       <div className="mt-4">
         <Button

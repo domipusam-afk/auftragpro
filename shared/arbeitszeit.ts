@@ -1,0 +1,76 @@
+// Gemeinsame Soll-Stunden-Rechnung (Server und Oberfläche rechnen identisch).
+
+// Ostersonntag (Gauss-Algorithmus, gregorianischer Kalender)
+export function ostersonntag(jahr: number): Date {
+  const a = jahr % 19;
+  const b = Math.floor(jahr / 100);
+  const c = jahr % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const monat = Math.floor((h + l - 7 * m + 114) / 31);
+  const tag = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(jahr, monat - 1, tag);
+}
+
+const iso = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+const plusTage = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+// Öffentliche Ruhetage Kanton Thurgau nach Ruhetagsgesetz (RB 822.9, § 1):
+// Neujahr, 2. Januar, Karfreitag, Ostermontag, 1. Mai, Auffahrt, Pfingstmontag,
+// 1. August, Weihnachtstag, 26. Dezember.
+export function feiertageThurgau(jahr: number): Array<{ datum: string; name: string }> {
+  const ostern = ostersonntag(jahr);
+  return [
+    { datum: `${jahr}-01-01`, name: "Neujahr" },
+    { datum: `${jahr}-01-02`, name: "Berchtoldstag" },
+    { datum: iso(plusTage(ostern, -2)), name: "Karfreitag" },
+    { datum: iso(plusTage(ostern, 1)), name: "Ostermontag" },
+    { datum: `${jahr}-05-01`, name: "Tag der Arbeit" },
+    { datum: iso(plusTage(ostern, 39)), name: "Auffahrt" },
+    { datum: iso(plusTage(ostern, 50)), name: "Pfingstmontag" },
+    { datum: `${jahr}-08-01`, name: "Bundesfeiertag" },
+    { datum: `${jahr}-12-25`, name: "Weihnachtstag" },
+    { datum: `${jahr}-12-26`, name: "Stephanstag" },
+  ].sort((x, y) => x.datum.localeCompare(y.datum));
+}
+
+// Text aus den Einstellungen (ein Datum pro Zeile, optional mit Name danach) -> Liste von Daten
+export function parseFeiertage(text: string | null | undefined): string[] {
+  const out = new Set<string>();
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const m = line.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) out.add(`${m[1]}-${m[2]}-${m[3]}`);
+  }
+  return Array.from(out);
+}
+
+// Arbeitstage (Mo-Fr) eines Monats (monat 1-12). Feiertage auf Mo-Fr zählen nicht mit.
+export function arbeitstageImMonat(jahr: number, monat: number, feiertage: string[] = []): { arbeitstage: number; feiertageAmWerktag: number } {
+  const tage = new Date(jahr, monat, 0).getDate();
+  const fSet = new Set(feiertage);
+  let arbeitstage = 0;
+  let feiertageAmWerktag = 0;
+  for (let d = 1; d <= tage; d++) {
+    const wd = new Date(jahr, monat - 1, d).getDay();
+    if (wd === 0 || wd === 6) continue;
+    const key = `${jahr}-${String(monat).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    if (fSet.has(key)) feiertageAmWerktag++;
+    else arbeitstage++;
+  }
+  return { arbeitstage, feiertageAmWerktag };
+}
+
+// Soll-Stunden: Arbeitstage / 5 * Wochenstunden * Pensum
+export function sollStundenMonat(jahr: number, monat: number, wochenstunden: number, pensumProzent: number, feiertage: string[] = []): number {
+  const { arbeitstage } = arbeitstageImMonat(jahr, monat, feiertage);
+  return Math.round((arbeitstage / 5) * wochenstunden * (pensumProzent / 100) * 10) / 10;
+}

@@ -322,7 +322,7 @@ export default function Lohnabrechnung() {
                 <div className="h-full bg-[#6b4c2a]" style={{ width: `${fortschritt}%` }} />
               </div>
               <p className="text-xs text-muted-foreground">
-                Soll = Arbeitstage (Mo–Fr) im Monat ÷ 5 × {vorschau.wochenstunden} Std./Woche × Pensum. {eintraege.length} Einträge.
+                Soll = Arbeitstage (Mo–Fr{vorschau.feiertage_im_monat > 0 ? `, ohne ${vorschau.feiertage_im_monat} Feiertag${vorschau.feiertage_im_monat > 1 ? "e" : ""}` : ""}) im Monat ÷ 5 × {vorschau.wochenstunden} Std./Woche × Pensum. {eintraege.length} Einträge.
               </p>
             </Card>
           )}
