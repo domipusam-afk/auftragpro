@@ -274,7 +274,7 @@ export default function Lohnabrechnung() {
                 {abzuegeDetails.map(a => (
                   <div key={a.key} className="flex justify-between text-sm">
                     <span className="text-muted-foreground">
-                      - {a.label} ({(a.rate * 100).toFixed(1)}%)
+                      - {a.label} ({(a.rate * 100).toLocaleString("de-CH", { maximumFractionDigits: 2 })}%)
                     </span>
                     <span className="tabular-nums text-red-600 dark:text-red-400">
                       CHF -{fmt(a.betrag)}
@@ -295,7 +295,7 @@ export default function Lohnabrechnung() {
               </div>
 
               <p className="text-xs text-muted-foreground pt-1">
-                Abzüge total: CHF {fmt(abzuegeTotal)} (Richtwerte AHV/IV/EO/ALV, ohne BVG/UVG)
+                Abzüge total: CHF {fmt(abzuegeTotal)} (Richtwerte AHV/IV/EO/ALV{vorschau?.bvg_prozent ? ` und BVG ${Number(vorschau.bvg_prozent).toLocaleString("de-CH")} %` : ", ohne BVG"}, ohne UVG)
               </p>
             </Card>
           )}

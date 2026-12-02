@@ -3785,7 +3785,7 @@ export async function registerRoutes(
     "vorname", "nachname", "email", "email_geschaeftlich",
     "telefon", "telefon_direkt", "position", "stundensatz",
     "eintrittsdatum", "status", "notiz",
-    "lohnart", "monatslohn_brutto", "pensum_prozent", "dreizehnter", "ferien_tage",
+    "lohnart", "monatslohn_brutto", "pensum_prozent", "dreizehnter", "ferien_tage", "bvg_prozent",
   ] as const;
 
   const extractMitarbeiterFields = (body: unknown): Record<string, unknown> => {
@@ -3799,6 +3799,11 @@ export async function registerRoutes(
     if (out.monatslohn_brutto !== undefined) {
       const n = parseFloat(String(out.monatslohn_brutto).replace(",", "."));
       out.monatslohn_brutto = Number.isFinite(n) && n >= 0 ? n : null;
+    }
+    if (out.bvg_prozent !== undefined) {
+      const raw = String(out.bvg_prozent ?? "").trim().replace(",", ".");
+      const n = raw === "" ? NaN : parseFloat(raw);
+      out.bvg_prozent = Number.isFinite(n) && n > 0 && n <= 30 ? n : null;
     }
     if (out.ferien_tage !== undefined) {
       const raw = String(out.ferien_tage ?? "").trim().replace(",", ".");
@@ -5799,12 +5804,15 @@ export async function registerRoutes(
     { key: "alv", label: "ALV", rate: 0.011 },
   ] as const;
   const rundeRappen = (n: number) => Math.round(n * 100) / 100;
-  function berechneLohn(p: { lohnart: string; totalStd: number; stundenansatz: number; monatslohnBrutto: number; dreizehnterBetrag: number }) {
+  function berechneLohn(p: { lohnart: string; totalStd: number; stundenansatz: number; monatslohnBrutto: number; dreizehnterBetrag: number; bvgProzent?: number }) {
     const monat = p.lohnart === "monat";
     const bruttoBasis = rundeRappen(monat ? (Number(p.monatslohnBrutto) || 0) : p.totalStd * (Number(p.stundenansatz) || 0));
     const dreizehnter = rundeRappen(Number(p.dreizehnterBetrag) || 0);
     const bruttoTotal = rundeRappen(bruttoBasis + dreizehnter);
-    const abzuege = LOHN_ABZUEGE.map((a) => ({ key: a.key, label: a.label, rate: a.rate, betrag: rundeRappen(bruttoTotal * a.rate) }));
+    const bvgRate = Number(p.bvgProzent) > 0 ? Number(p.bvgProzent) / 100 : 0;
+    const alleAbzuege: Array<{ key: string; label: string; rate: number }> = [...LOHN_ABZUEGE];
+    if (bvgRate > 0) alleAbzuege.push({ key: "bvg", label: "BVG (Pensionskasse)", rate: bvgRate });
+    const abzuege = alleAbzuege.map((a) => ({ key: a.key, label: a.label, rate: a.rate, betrag: rundeRappen(bruttoTotal * a.rate) }));
     const abzuegeTotal = rundeRappen(abzuege.reduce((s, a) => s + a.betrag, 0));
     const netto = rundeRappen(bruttoTotal - abzuegeTotal);
     return { lohnart: monat ? "monat" : "stunde", bruttoBasis, dreizehnter, bruttoTotal, abzuege, abzuegeTotal, netto };
@@ -5843,7 +5851,8 @@ export async function registerRoutes(
     const dreizehnterAktiv = lohnart === "monat" && !!ma?.dreizehnter;
     const dreizehnterInfo = dreizehnterBetrag(monatslohnBrutto, jahrN, ma?.eintrittsdatum);
     const dreizehnterFaellig = dreizehnterAktiv && monatN === auszahlungsmonat;
-    const lohn = berechneLohn({ lohnart, totalStd, stundenansatz: ansatz, monatslohnBrutto, dreizehnterBetrag: dreizehnterFaellig ? dreizehnterInfo.betrag : 0 });
+    const bvgProzent = Number(ma?.bvg_prozent) > 0 ? Number(ma.bvg_prozent) : 0;
+    const lohn = berechneLohn({ lohnart, totalStd, stundenansatz: ansatz, monatslohnBrutto, dreizehnterBetrag: dreizehnterFaellig ? dreizehnterInfo.betrag : 0, bvgProzent });
     const feiertage = parseFeiertage(sMap.feiertage);
     const { data: abwRows } = await supabase.from("abwesenheiten").select("von,bis,art")
       .eq("tenant_id", identity.tenantId).eq("mitarbeiter", String(mitarbeiter_name).trim())
@@ -5853,7 +5862,7 @@ export async function registerRoutes(
     const feiertageImMonat = arbeitstageImMonat(jahrN, monatN, feiertage).feiertageAmWerktag;
     // Saldo: gearbeitet + bezogene Kompensation gegen Soll (Kompensation gleicht fehlende Stunden aus)
     const diff = Math.round((totalStd + kompensationStd - soll) * 10) / 10;
-    return { dreizehnterAktiv, dreizehnterFaellig, dreizehnterMonate: dreizehnterInfo.monate, auszahlungsmonat, rows, totalMin, totalStd, ansatz, ma, lohnart, pensum, monatslohnBrutto, wochenstunden, soll, diff, lohn, sMap, monatN, jahrN, feiertageImMonat, kompensationStd, abwesenheitsTage: sollInfo.abwesenheitsTage, abwesenheitProArt: sollInfo.proArt };
+    return { bvgProzent, dreizehnterAktiv, dreizehnterFaellig, dreizehnterMonate: dreizehnterInfo.monate, auszahlungsmonat, rows, totalMin, totalStd, ansatz, ma, lohnart, pensum, monatslohnBrutto, wochenstunden, soll, diff, lohn, sMap, monatN, jahrN, feiertageImMonat, kompensationStd, abwesenheitsTage: sollInfo.abwesenheitsTage, abwesenheitProArt: sollInfo.proArt };
   }
 
   function baueLohnTabelleHtml(d: { rows: any[]; mName: string; jahr: unknown; totalStd: number; ansatz: number; lohnart: string; soll: number; diff: number; pensum: number; inkl13: boolean; dreizehnterMonate?: number; lohn: ReturnType<typeof berechneLohn>; kompensationStd?: number; abwesenheitsTage?: number }): string {
@@ -5863,7 +5872,7 @@ export async function registerRoutes(
     const chf = (n: number) => `CHF ${n.toLocaleString("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const zeile = (l: string, w: string, o: { fett?: boolean; grau?: boolean } = {}) =>
       `<tr><td style="padding:5px 10px;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${l}</td><td style="padding:5px 10px;text-align:right;white-space:nowrap;${o.fett ? "font-weight:700;" : ""}${o.grau ? "color:#666;" : ""}">${w}</td></tr>`;
-    const abzugZeilen = lohn.abzuege.map((a) => zeile(`- ${abrEsc(a.label)} (${(a.rate * 100).toFixed(1)}%)`, `- ${chf(a.betrag)}`, { grau: true })).join("");
+    const abzugZeilen = lohn.abzuege.map((a) => zeile(`- ${abrEsc(a.label)} (${(a.rate * 100).toLocaleString("de-CH", { maximumFractionDigits: 2 })}%)`, `- ${chf(a.betrag)}`, { grau: true })).join("");
     const istMonat = lohnart === "monat";
     const vorz = diff >= 0 ? "+" : "-";
     const basisZeilen = istMonat
@@ -5889,7 +5898,7 @@ export async function registerRoutes(
               <tr style="background:#f3f0ec;"><td style="padding:9px 10px;font-weight:700;font-size:11pt;">Nettolohn</td><td style="padding:9px 10px;text-align:right;font-weight:700;font-size:11pt;white-space:nowrap;">${chf(lohn.netto)}</td></tr>
             </tbody>
           </table>
-          <div style="font-size:7.5pt;color:#888;margin-top:6px;">Die Abzuege sind Richtwerte (AHV/IV/EO/ALV). Weitere Abzuege wie BVG oder UVG sind nicht enthalten.${istMonat ? " Der Monatslohn ist unabhaengig von den gearbeiteten Stunden." : ""}</div>
+          <div style="font-size:7.5pt;color:#888;margin-top:6px;">${lohn.abzuege.some((a) => a.key === "bvg") ? "Die Abzuege sind Richtwerte (AHV/IV/EO/ALV) plus der hinterlegte BVG-Prozentsatz. Weitere Abzuege wie UVG sind nicht enthalten." : "Die Abzuege sind Richtwerte (AHV/IV/EO/ALV). Weitere Abzuege wie BVG oder UVG sind nicht enthalten."}${istMonat ? " Der Monatslohn ist unabhaengig von den gearbeiteten Stunden." : ""}</div>
         </div>`;
   }
 
@@ -5903,7 +5912,7 @@ export async function registerRoutes(
         lohnart: d.lohnart, pensum_prozent: d.pensum, monatslohn_brutto: d.monatslohnBrutto,
         wochenstunden: d.wochenstunden, ist_stunden: Math.round(d.totalStd * 100) / 100,
         soll_stunden: d.soll, saldo_stunden: d.diff, feiertage_im_monat: d.feiertageImMonat, kompensation_stunden: Math.round(d.kompensationStd * 100) / 100, abwesenheit_tage: d.abwesenheitsTage, abwesenheit_pro_art: d.abwesenheitProArt, eintraege: d.rows.length,
-        dreizehnter_aktiv: d.dreizehnterAktiv, dreizehnter_faellig: d.dreizehnterFaellig, dreizehnter_monate: d.dreizehnterMonate, dreizehnter_auszahlungsmonat: d.auszahlungsmonat, brutto_basis: d.lohn.bruttoBasis, dreizehnter: d.lohn.dreizehnter, brutto_total: d.lohn.bruttoTotal,
+        bvg_prozent: d.bvgProzent, dreizehnter_aktiv: d.dreizehnterAktiv, dreizehnter_faellig: d.dreizehnterFaellig, dreizehnter_monate: d.dreizehnterMonate, dreizehnter_auszahlungsmonat: d.auszahlungsmonat, brutto_basis: d.lohn.bruttoBasis, dreizehnter: d.lohn.dreizehnter, brutto_total: d.lohn.bruttoTotal,
         abzuege: d.lohn.abzuege, abzuege_total: d.lohn.abzuegeTotal, netto: d.lohn.netto,
       });
     } catch (e: any) { res.status(e?.status || 500).json({ message: asError(e) }); }

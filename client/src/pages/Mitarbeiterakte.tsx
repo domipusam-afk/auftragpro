@@ -39,6 +39,7 @@ interface Mitarbeiter {
   pensum_prozent?: number | null;
   dreizehnter?: boolean | null;
   ferien_tage?: number | null;
+  bvg_prozent?: number | null;
   eintrittsdatum: string;
   status: string;
   notiz: string;
@@ -67,7 +68,7 @@ const emptyForm = {
   vorname: "", nachname: "", email: "", telefon: "",
   email_geschaeftlich: "", telefon_direkt: "",
   position: "", stundensatz: "", eintrittsdatum: "", status: "aktiv", notiz: "",
-  lohnart: "stunde", monatslohn_brutto: "", pensum_prozent: "100", dreizehnter: false, ferien_tage: "",
+  lohnart: "stunde", monatslohn_brutto: "", pensum_prozent: "100", dreizehnter: false, ferien_tage: "", bvg_prozent: "",
 };
 
 function formatDauer(min: number) {
@@ -186,6 +187,7 @@ export default function Mitarbeiterakte() {
         pensum_prozent: parseFloat(String(form.pensum_prozent).replace(",", ".")) || 100,
         dreizehnter: form.lohnart === "monat" && !!form.dreizehnter,
         ferien_tage: String(form.ferien_tage ?? "").trim() === "" ? null : parseFloat(String(form.ferien_tage).replace(",", ".")),
+        bvg_prozent: String(form.bvg_prozent ?? "").trim() === "" ? null : parseFloat(String(form.bvg_prozent).replace(",", ".")),
       };
       if (editId) return apiRequest("PATCH", `/api/mitarbeiter/${editId}`, payload);
       return apiRequest("POST", "/api/mitarbeiter", payload);
@@ -219,6 +221,7 @@ export default function Mitarbeiterakte() {
       pensum_prozent: String(m.pensum_prozent ?? 100),
       dreizehnter: !!m.dreizehnter,
       ferien_tage: m.ferien_tage == null ? "" : String(m.ferien_tage),
+      bvg_prozent: m.bvg_prozent == null ? "" : String(m.bvg_prozent),
     });
     setOpen(true);
   };
@@ -321,6 +324,11 @@ export default function Mitarbeiterakte() {
                   <Label className="text-xs">Pensum (%)</Label>
                   <Input value={form.pensum_prozent} onChange={(e) => setForm({ ...form, pensum_prozent: e.target.value })} placeholder="100" />
                 </div>
+              </div>
+              <div>
+                <Label className="text-xs">BVG-Abzug (% vom Brutto, Anteil Mitarbeiter)</Label>
+                <Input value={form.bvg_prozent} onChange={(e) => setForm({ ...form, bvg_prozent: e.target.value })} placeholder="leer = kein BVG-Abzug" />
+                <p className="text-[11px] text-muted-foreground mt-1">Prozentsatz laut Vorsorgeplan deiner Pensionskasse. Er wird vom Brutto (inkl. 13. Monatslohn) abgezogen.</p>
               </div>
               {form.lohnart === "monat" && (
                 <div>
