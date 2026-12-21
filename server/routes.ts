@@ -69,6 +69,19 @@ function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
 
+// Rechnungsnummer = R(AuftragNr), weitere Rechnungen R(AuftragNr)_2, _3 ... Nimmt die erste freie Nummer,
+// damit nach dem Loeschen einer Rechnung nie eine Nummer doppelt vergeben wird.
+function naechsteRechnungsNr(baseNr: string, vorhandene: Array<{ nr?: string | null }>): string {
+  const belegt = new Set((vorhandene || []).map((r) => String(r.nr || "")));
+  if (!belegt.has(baseNr)) return baseNr;
+  let hoechste = 1;
+  for (const n of Array.from(belegt)) {
+    const m = n.match(new RegExp("^" + baseNr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "_(\\d+)$"));
+    if (m) hoechste = Math.max(hoechste, parseInt(m[1], 10));
+  }
+  return baseNr + "_" + (hoechste + 1);
+}
+
 function nextNr(prefix: string, list: { nr?: string }[]): string {
   const yy = String(new Date().getFullYear()).slice(-2); // "26"
   const yearPrefix = `${prefix}${yy}`;                  // z.B. "A26"
@@ -1764,8 +1777,7 @@ export async function registerRoutes(
         const baseNr = "R" + auftragsNr;
         const { data: existingR } = await identity.client
           .from("rechnungen").select("nr").eq("auftrag_id", id).eq("tenant_id", identity.tenantId);
-        const countR = (existingR || []).length;
-        nr = countR === 0 ? baseNr : baseNr + "_" + (countR + 1);
+        nr = naechsteRechnungsNr(baseNr, existingR || []);
       }
       const row: any = {
         id: uid(),
@@ -5517,19 +5529,20 @@ export async function registerRoutes(
   // ─── Offerte → Rechnung umwandeln ───────────────────────────────────────────
   app.post("/api/offerten/:id/zu-rechnung", async (req, res) => {
     try {
-      const { data: offerte, error } = await supabase
-        .from("offerten").select("*").eq("id", req.params.id).single();
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const { data: offerte, error } = await identity.client
+        .from("offerten").select("*").eq("id", req.params.id).eq("tenant_id", identity.tenantId).maybeSingle();
       if (error || !offerte) return res.status(404).json({ message: "Offerte nicht gefunden" });
 
       // Rechnungs-Nummer = R(AuftragNr), bei 2.+ Rechnung = R(AuftragNr)_2
       const _auftrId = offerte.auftrag_id;
       let nr: string;
       {
-        const { data: _aNr } = await supabase.from("auftraege").select("nr").eq("id", _auftrId).single();
+        const { data: _aNr } = await identity.client.from("auftraege").select("nr").eq("id", _auftrId).eq("tenant_id", identity.tenantId).single();
         const _baseNr = "R" + ((_aNr?.nr || "").replace(/^A/, ""));
-        const { data: _existR } = await supabase.from("rechnungen").select("nr").eq("auftrag_id", _auftrId);
-        const _cnt = (_existR || []).length;
-        nr = _cnt === 0 ? _baseNr : _baseNr + "_" + (_cnt + 1);
+        const { data: _existR } = await identity.client.from("rechnungen").select("nr").eq("auftrag_id", _auftrId).eq("tenant_id", identity.tenantId);
+        nr = naechsteRechnungsNr(_baseNr, _existR || []);
       }
 
       // Positionen von Offerte übernehmen (jede Position mit total-Feld normalisieren)
@@ -5580,17 +5593,16 @@ export async function registerRoutes(
         ansprechperson_extern: offerte.empfaenger_name || null,
         erstellt: new Date().toISOString(),
       };
-      // tenant_id von Offerte übernehmen (Multi-Tenant-Sicherheit)
-      if ((offerte as any).tenant_id) row.tenant_id = (offerte as any).tenant_id;
-      const { data: rechnung, error: e2 } = await supabase
+      row.tenant_id = identity.tenantId;
+      const { data: rechnung, error: e2 } = await identity.client
         .from("rechnungen").insert(row).select().single();
       if (e2) throw e2;
-      await syncRechnungsBetrag(offerte.auftrag_id);
+      await syncRechnungsBetrag(offerte.auftrag_id, identity);
 
       // Offerte als "angenommen" markieren
-      await supabase.from("offerten").update({ status: "angenommen" }).eq("id", req.params.id);
+      await identity.client.from("offerten").update({ status: "angenommen" }).eq("id", req.params.id).eq("tenant_id", identity.tenantId);
       // Der Statuswechsel kann eine andere Offerte massgeblich machen.
-      await syncAngebotsBetrag(offerte.auftrag_id);
+      await syncAngebotsBetrag(offerte.auftrag_id, identity);
 
       res.json({ ok: true, rechnung });
     } catch (e) { res.status(500).json({ message: asError(e) }); }
@@ -7895,11 +7907,11 @@ export async function registerRoutes(
     try {
       const identity = dashboardPreferenceIdentity(req);
       if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
-      const { data, error } = await identity.client.from("garantien").select("id,ablaufdatum").eq("tenant_id", identity.tenantId).not("ablaufdatum", "is", null);
+      const { data, error } = await identity.client.from("garantien").select("id,ablauf_datum").eq("tenant_id", identity.tenantId).not("ablauf_datum", "is", null);
       if (error) throw error;
       const heute = new Date();
       const kritisch = (data || []).filter((g: any) => {
-        const diff = Math.ceil((new Date(g.ablaufdatum).getTime() - heute.getTime()) / 86400000);
+        const diff = Math.ceil((new Date(g.ablauf_datum).getTime() - heute.getTime()) / 86400000);
         return diff < 0 || diff <= 30;
       });
       res.json({ count: kritisch.length });
@@ -8939,8 +8951,10 @@ export async function registerRoutes(
         .order("datum");
 
       const ausgangDetails = (ausgang || []).map((r: any) => {
-        const brutto = Number(r.betrag) || 0;
-        const netto  = Math.round(brutto / (1 + mwstSatz / 100) * 100) / 100;
+        // rechnungen.betrag ist in der DB NETTO (Positionssumme exkl. MWST), genau wie im
+        // Rechnungs-PDF, im Banana-Export und im FIBU-Export.
+        const netto  = Math.round((Number(r.betrag) || 0) * 100) / 100;
+        const brutto = Math.round(netto * (1 + mwstSatz / 100) * 100) / 100;
         const mwst   = Math.round((brutto - netto) * 100) / 100;
         return { nr: r.nr, datum: r.bezahlt_am, kunde: (auftraegeMap[r.auftrag_id]?.kunde || ""), brutto, netto, mwst };
       });
@@ -9003,7 +9017,7 @@ export async function registerRoutes(
           .select("*, auftraege(kunde)")
           .order("erstellt");
         if (von) q = q.gte("erstellt", von);
-        if (bis) q = q.lte("erstellt", bis);
+        if (bis) q = q.lte("erstellt", /^\d{4}-\d{2}-\d{2}$/.test(String(bis)) ? `${bis}T23:59:59` : bis);
         if (tenantId) q = q.eq("tenant_id", tenantId);
         const { data: rechnungen, error: rErr } = await q;
         if (rErr) {
