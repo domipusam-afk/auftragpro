@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import type { Auftrag } from "@shared/schema";
+import { abwesenheitLabel } from "@shared/arbeitszeit";
 
 interface Termin {
   id: string;
@@ -27,7 +28,11 @@ interface Termin {
   farbe: string;
   mitarbeiter_ids: string[];
   auftrag_id?: string;
+  /** true = Eintrag kommt automatisch aus der Zeiterfassung (Ferien/Frei/Krank/Militär), nur Anzeige */
+  abwesenheit?: boolean;
 }
+
+interface Abwesenheit { id: string; mitarbeiter: string; von: string; bis: string; art: string; notiz?: string | null; }
 
 interface Mitarbeiter { id: string; vorname: string; nachname: string; }
 
@@ -109,9 +114,15 @@ export default function Kalender() {
     mitarbeiter_ids: [],
   });
 
-  const { data: termine = [] } = useQuery<Termin[]>({
+  const { data: eigeneTermine = [] } = useQuery<Termin[]>({
     queryKey: ["/api/termine"],
     queryFn: () => apiRequest("GET", "/api/termine").then((r) => r.json()),
+  });
+
+  // Ferien/Frei/Krank/Militär kommen automatisch aus der Zeiterfassung (nur Anzeige, nichts doppelt gepflegt)
+  const { data: abwesenheiten = [] } = useQuery<Abwesenheit[]>({
+    queryKey: ["/api/abwesenheiten"],
+    queryFn: () => apiRequest("GET", "/api/abwesenheiten").then((r) => r.json()),
   });
 
   const { data: mitarbeiter = [] } = useQuery<Mitarbeiter[]>({
@@ -123,6 +134,21 @@ export default function Kalender() {
     queryKey: ["/api/auftraege"],
     queryFn: () => apiRequest("GET", "/api/auftraege").then((r) => r.json()),
   });
+
+  const abwesenheitsTermine: Termin[] = (Array.isArray(abwesenheiten) ? abwesenheiten : []).map((a) => {
+    const ma = mitarbeiter.find((m) => `${m.vorname} ${m.nachname}`.trim() === String(a.mitarbeiter || "").trim());
+    return {
+      id: `abw-${a.id}`,
+      titel: `${a.mitarbeiter} – ${abwesenheitLabel(a.art)}${a.notiz ? ` (${a.notiz})` : ""}`,
+      datum_von: `${a.von}T00:00:00`,
+      datum_bis: `${a.bis}T23:59:59`,
+      typ: a.art === "krank" ? "krank" : a.art === "militaer" ? "intern" : "urlaub",
+      farbe: "",
+      mitarbeiter_ids: ma ? [ma.id] : [],
+      abwesenheit: true,
+    };
+  });
+  const termine: Termin[] = [...(Array.isArray(eigeneTermine) ? eigeneTermine : []), ...abwesenheitsTermine];
 
   // Mutations
   const createMut = useMutation({
@@ -212,6 +238,10 @@ export default function Kalender() {
   // Open edit dialog
   const openEdit = (t: Termin, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (t.abwesenheit) {
+      toast({ title: "Eintrag aus der Zeiterfassung", description: "Ferien, Frei und Krank änderst oder löschst du in der Zeiterfassung unter «Ferien / Frei»." });
+      return;
+    }
     setEditTermin(t);
     setEditForm({
       titel: t.titel,
@@ -381,7 +411,7 @@ export default function Kalender() {
             );
           })}
         </div>
-        <p className="text-xs text-muted-foreground mt-2 text-center">Auf Tag klicken zum Auswählen · + Symbol oder Doppelklick für neuen Termin · Auf Termin klicken zum Bearbeiten</p>
+        <p className="text-xs text-muted-foreground mt-2 text-center">Auf Tag klicken zum Auswählen · + Symbol oder Doppelklick für neuen Termin · Auf Termin klicken zum Bearbeiten. Ferien, Frei und Krank (grün/rot/grau) kommen automatisch aus der Zeiterfassung.</p>
       </Card>
 
       {/* Selected Day Detail */}
@@ -407,7 +437,7 @@ export default function Kalender() {
               <div className="space-y-0.5 flex-1">
                 <p className="text-sm font-medium">{t.titel}</p>
                 <p className="text-xs text-muted-foreground">
-                  {(t.datum_von ?? '').slice(11, 16)} – {(t.datum_bis ?? '').slice(11, 16)}
+                  {t.abwesenheit ? `ganztägig · ${(t.datum_von ?? '').slice(0, 10)} bis ${(t.datum_bis ?? '').slice(0, 10)} · aus der Zeiterfassung` : `${(t.datum_von ?? '').slice(11, 16)} – ${(t.datum_bis ?? '').slice(11, 16)}`}
                 </p>
                 {t.auftrag_id && getAuftragTitel(t.auftrag_id) && (
                   <p className="text-xs text-blue-600">{getAuftragTitel(t.auftrag_id)}</p>
@@ -449,7 +479,7 @@ export default function Kalender() {
                 )}
               </div>
               <span className="text-xs text-muted-foreground whitespace-nowrap">
-                {(t.datum_von ?? '').slice(0, 10)} {(t.datum_von ?? '').slice(11, 16)}
+                {(t.datum_von ?? '').slice(0, 10)} {t.abwesenheit ? "" : (t.datum_von ?? '').slice(11, 16)}
               </span>
               <Button
                 size="icon"
