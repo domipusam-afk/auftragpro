@@ -18,6 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import type { Auftrag } from "@shared/schema";
 import { abwesenheitLabel } from "@shared/arbeitszeit";
+import { mitarbeiterFarbe, textFarbeFuer } from "@/lib/mitarbeiterFarben";
 
 interface Termin {
   id: string;
@@ -34,7 +35,7 @@ interface Termin {
 
 interface Abwesenheit { id: string; mitarbeiter: string; von: string; bis: string; art: string; notiz?: string | null; }
 
-interface Mitarbeiter { id: string; vorname: string; nachname: string; }
+interface Mitarbeiter { id: string; vorname: string; nachname: string; kalender_farbe?: string | null; }
 
 const TYP_COLOR: Record<string, string> = {
   termin: "#3b82f6",
@@ -212,6 +213,26 @@ export default function Kalender() {
     return m ? `${m.vorname} ${m.nachname}` : id;
   };
 
+  // Farbe eines Eintrags: Farbe des Mitarbeiters (bei mehreren: geteilt), sonst Farbe nach Typ.
+  // Abwesenheiten (Ferien/Frei/Krank) erscheinen in der Mitarbeiterfarbe mit Streifen.
+  const farbeFuerTermin = (t: Termin): { hintergrund: string; text: string; hauptfarbe: string } => {
+    const farben = (t.mitarbeiter_ids ?? [])
+      .map((id) => mitarbeiterFarbe(mitarbeiter, id))
+      .filter((f): f is string => !!f);
+    const typFarbe = TYP_COLOR[t.typ] || t.farbe || "#6b7280";
+    if (farben.length === 0) return { hintergrund: typFarbe, text: "#ffffff", hauptfarbe: typFarbe };
+    const haupt = farben[0];
+    let hintergrund = haupt;
+    if (farben.length > 1) {
+      const schritt = 100 / farben.length;
+      hintergrund = `linear-gradient(90deg, ${farben.map((f, i) => `${f} ${i * schritt}% ${(i + 1) * schritt}%`).join(", ")})`;
+    }
+    if (t.abwesenheit) {
+      hintergrund = `repeating-linear-gradient(135deg, ${haupt}, ${haupt} 6px, ${haupt}b3 6px, ${haupt}b3 12px)`;
+    }
+    return { hintergrund, text: farben.length > 1 && !t.abwesenheit ? "#ffffff" : textFarbeFuer(haupt), hauptfarbe: haupt };
+  };
+
   const getAuftragTitel = (id?: string) => {
     if (!id) return null;
     const a = auftraege.find((a) => a.id === id);
@@ -324,6 +345,19 @@ export default function Kalender() {
         </Button>
       </div>
 
+      {/* Legende: Farbe pro Mitarbeiter */}
+      {mitarbeiter.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" data-testid="kalender-legende">
+          {mitarbeiter.map((m) => (
+            <span key={m.id} className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-full inline-block" style={{ background: mitarbeiterFarbe(mitarbeiter, m.id) || "#6b7280" }} />
+              {m.vorname} {m.nachname}
+            </span>
+          ))}
+          <span className="text-muted-foreground">· gestreift = Ferien / Frei / Krank</span>
+        </div>
+      )}
+
       {/* Month Navigation */}
       <Card className="p-4">
         <div className="flex items-center justify-between mb-4">
@@ -396,8 +430,8 @@ export default function Kalender() {
                     <button
                       key={t.id}
                       onClick={(e) => openEdit(t, e)}
-                      className="text-white text-[10px] px-1 rounded truncate leading-tight hover:brightness-90 transition-all text-left"
-                      style={{ background: TYP_COLOR[t.typ] || t.farbe }}
+                      className="text-[10px] px-1 rounded truncate leading-tight hover:brightness-90 transition-all text-left"
+                      style={{ background: farbeFuerTermin(t).hintergrund, color: farbeFuerTermin(t).text }}
                       title={t.titel}
                     >
                       {t.titel}
@@ -433,7 +467,7 @@ export default function Kalender() {
           </div>
           {selectedTermine.map((t) => (
             <div key={t.id} className="flex gap-3 items-start">
-              <div className="w-1 mt-1 rounded-full self-stretch shrink-0" style={{ background: TYP_COLOR[t.typ] || t.farbe, minWidth: 4 }} />
+              <div className="w-1 mt-1 rounded-full self-stretch shrink-0" style={{ background: farbeFuerTermin(t).hauptfarbe, minWidth: 4 }} />
               <div className="space-y-0.5 flex-1">
                 <p className="text-sm font-medium">{t.titel}</p>
                 <p className="text-xs text-muted-foreground">
@@ -471,7 +505,7 @@ export default function Kalender() {
           .slice(0, 5)
           .map((t) => (
             <div key={t.id} className="flex items-center gap-3 text-sm border-b pb-2 last:border-0">
-              <div className="w-2 h-2 rounded-full shrink-0" style={{ background: TYP_COLOR[t.typ] || t.farbe }} />
+              <div className="w-2 h-2 rounded-full shrink-0" style={{ background: farbeFuerTermin(t).hauptfarbe }} />
               <div className="flex-1 min-w-0">
                 <span className="font-medium">{t.titel}</span>
                 {t.auftrag_id && getAuftragTitel(t.auftrag_id) && (

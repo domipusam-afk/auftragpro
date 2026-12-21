@@ -22,6 +22,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { formatCHF } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { FARB_PALETTE, istHexFarbe } from "@/lib/mitarbeiterFarben";
 
 interface Mitarbeiter {
   id: string;
@@ -40,6 +41,7 @@ interface Mitarbeiter {
   dreizehnter?: boolean | null;
   ferien_tage?: number | null;
   bvg_prozent?: number | null;
+  kalender_farbe?: string | null;
   eintrittsdatum: string;
   status: string;
   notiz: string;
@@ -68,7 +70,7 @@ const emptyForm = {
   vorname: "", nachname: "", email: "", telefon: "",
   email_geschaeftlich: "", telefon_direkt: "",
   position: "", stundensatz: "", eintrittsdatum: "", status: "aktiv", notiz: "",
-  lohnart: "stunde", monatslohn_brutto: "", pensum_prozent: "100", dreizehnter: false, ferien_tage: "", bvg_prozent: "",
+  lohnart: "stunde", monatslohn_brutto: "", pensum_prozent: "100", dreizehnter: false, ferien_tage: "", bvg_prozent: "", kalender_farbe: "",
 };
 
 function formatDauer(min: number) {
@@ -222,6 +224,7 @@ export default function Mitarbeiterakte() {
       dreizehnter: !!m.dreizehnter,
       ferien_tage: m.ferien_tage == null ? "" : String(m.ferien_tage),
       bvg_prozent: m.bvg_prozent == null ? "" : String(m.bvg_prozent),
+      kalender_farbe: istHexFarbe(m.kalender_farbe) ? String(m.kalender_farbe) : "",
     });
     setOpen(true);
   };
@@ -306,6 +309,32 @@ export default function Mitarbeiterakte() {
                 <Input value={form.stundensatz} onChange={(e) => setForm({ ...form, stundensatz: e.target.value })} placeholder="95.00" />
                 <p className="text-[11px] text-muted-foreground mt-1">Interner Kostensatz, nicht der Lohn.</p>
               </div>
+            </div>
+            <div>
+              <Label className="text-xs">Farbe im Kalender</Label>
+              <div className="flex flex-wrap items-center gap-2 mt-1">
+                {FARB_PALETTE.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setForm({ ...form, kalender_farbe: c })}
+                    className="w-7 h-7 rounded-full border-2"
+                    style={{ background: c, borderColor: form.kalender_farbe === c ? "#111827" : "transparent" }}
+                    aria-label={`Farbe ${c}`}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={istHexFarbe(form.kalender_farbe) ? form.kalender_farbe : "#16a34a"}
+                  onChange={(e) => setForm({ ...form, kalender_farbe: e.target.value })}
+                  className="w-9 h-8 p-0 border rounded cursor-pointer"
+                  title="Eigene Farbe wählen"
+                />
+                <button type="button" className="text-xs underline text-muted-foreground" onClick={() => setForm({ ...form, kalender_farbe: "" })}>
+                  Automatisch
+                </button>
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-1">Mit dieser Farbe erscheinen Termine und Abwesenheiten dieses Mitarbeiters im Kalender.</p>
             </div>
             <div className="rounded-md border p-3 space-y-3">
               <p className="text-xs font-semibold">Lohn (für die Lohnabrechnung)</p>

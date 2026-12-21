@@ -3837,7 +3837,7 @@ export async function registerRoutes(
     "vorname", "nachname", "email", "email_geschaeftlich",
     "telefon", "telefon_direkt", "position", "stundensatz",
     "eintrittsdatum", "status", "notiz",
-    "lohnart", "monatslohn_brutto", "pensum_prozent", "dreizehnter", "ferien_tage", "bvg_prozent",
+    "lohnart", "monatslohn_brutto", "pensum_prozent", "dreizehnter", "ferien_tage", "bvg_prozent", "kalender_farbe",
   ] as const;
 
   const extractMitarbeiterFields = (body: unknown): Record<string, unknown> => {
@@ -3856,6 +3856,10 @@ export async function registerRoutes(
       const raw = String(out.bvg_prozent ?? "").trim().replace(",", ".");
       const n = raw === "" ? NaN : parseFloat(raw);
       out.bvg_prozent = Number.isFinite(n) && n > 0 && n <= 30 ? n : null;
+    }
+    if (out.kalender_farbe !== undefined) {
+      const f = String(out.kalender_farbe ?? "").trim();
+      out.kalender_farbe = /^#[0-9a-fA-F]{6}$/.test(f) ? f.toLowerCase() : null;
     }
     if (out.ferien_tage !== undefined) {
       const raw = String(out.ferien_tage ?? "").trim().replace(",", ".");
