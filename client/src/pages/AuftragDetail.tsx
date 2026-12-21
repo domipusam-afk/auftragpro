@@ -674,6 +674,16 @@ function RechnungenTab({
     refetchOnWindowFocus: true,
   });
 
+  // Welche Firma stellt die Rechnung? Standard ist die Hauptfirma, sonst die zweite Firma.
+  const { data: einstellungenFirma = [] } = useQuery<{ schluessel: string; wert: string }[]>({
+    queryKey: ["/api/einstellungen"],
+    queryFn: () => apiRequest("GET", "/api/einstellungen").then((r) => r.json()),
+    staleTime: 60_000,
+  });
+  const rechnungsFirma = Number(auftrag.firma_nr) === 2
+    ? einstellungenFirma.find((e) => e.schluessel === "firma2_firmenname")?.wert?.trim() || "zweite Firma (Angaben fehlen in den Einstellungen)"
+    : "";
+
   const bezahltMut = useMutation({
     mutationFn: async ({ rid, bezahlt_am }: { rid: string; bezahlt_am: string | null }) => {
       const r = await apiRequest("PATCH", `/api/rechnungen/${rid}`, { bezahlt_am });
@@ -777,6 +787,11 @@ function RechnungenTab({
 
   return (
     <div className="space-y-6">
+      {rechnungsFirma && (
+        <div className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm" data-testid="hinweis-rechnungsfirma">
+          Die Rechnung stellt: <strong>{rechnungsFirma}</strong> (eigene UID, IBAN und QR-Zahlteil).
+        </div>
+      )}
       {preiseSichtbar && <FremdmontageRechnung id={id} />}
       {preiseSichtbar && <Card className="p-4">
         <h3 className="font-semibold mb-3" style={{ fontFamily: "var(--font-display)" }}>

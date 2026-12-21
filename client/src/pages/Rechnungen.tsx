@@ -69,6 +69,13 @@ function statusBadge(r: Rechnung) {
 
 export default function Rechnungen() {
   const branding = useBranding();
+  // Name der zweiten Rechnungsfirma (nur fuer den Gruss im E-Mail-Text)
+  const { data: einstellungenFirma = [] } = useQuery<{ schluessel: string; wert: string }[]>({
+    queryKey: ["/api/einstellungen"],
+    queryFn: () => apiRequest("GET", "/api/einstellungen").then((r) => r.json()),
+    staleTime: 60_000,
+  });
+  const firma2Name = einstellungenFirma.find((e) => e.schluessel === "firma2_firmenname")?.wert?.trim() || "";
   const { confirm: confirmDel, ConfirmDialog: RechnungConfirmDialog } = useConfirm();
   const { toast } = useToast();
   const [exportZeitraum, setExportZeitraum] = useState("jahr");
@@ -457,7 +464,7 @@ export default function Rechnungen() {
 erbeiliegend senden wir Ihnen Ihre Rechnung ${r.nr} über CHF ${rechnungBruttoBetrag(r.betrag).toFixed(2)}.
 
 Freundliche Grüsse
-${branding.firmenname}`,
+${Number((a as any)?.firma_nr) === 2 && firma2Name ? firma2Name : branding.firmenname}`,
                               refId: r.id,
                             })}
                           >

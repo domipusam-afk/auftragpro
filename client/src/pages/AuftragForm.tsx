@@ -80,6 +80,7 @@ const empty = {
   angebots_betrag: "",
   waehrung: "CHF",
   verantwortlicher: "",
+  firma_nr: 1 as number,
   wiederkehrend_interval: null as string | null,
 };
 
@@ -108,6 +109,24 @@ export default function AuftragForm({ id }: Props) {
     queryFn: () => apiRequest("GET", "/api/auftrag-kategorien").then((r) => r.json()),
   });
 
+  // Zweite Rechnungsfirma: Auswahl erscheint nur, wenn sie in den Einstellungen eingetragen ist.
+  const { data: einstellungenListe = [] } = useQuery<{ schluessel: string; wert: string }[]>({
+    queryKey: ["/api/einstellungen"],
+    queryFn: () => apiRequest("GET", "/api/einstellungen").then((r) => r.json()),
+    staleTime: 60_000,
+  });
+  const einst = (k: string) => einstellungenListe.find((e) => e.schluessel === k)?.wert?.trim() || "";
+  const firma1Name = einst("firmenname") || "Hauptfirma";
+  const firma2Name = einst("firma2_firmenname");
+
+  // Hat der Auftrag schon eine Rechnung, ist die Firma gesperrt (sonst würde die Rechnung mit anderer UID/IBAN gedruckt).
+  const { data: auftragRechnungen = [] } = useQuery<any[]>({
+    queryKey: ["/api/auftraege", id, "rechnungen"],
+    queryFn: () => apiRequest("GET", `/api/auftraege/${id}/rechnungen`).then((r) => r.json()),
+    enabled: editing,
+  });
+  const firmaGesperrt = editing && auftragRechnungen.length > 0;
+
   useEffect(() => {
     if (existing) {
       setForm({
@@ -126,6 +145,7 @@ export default function AuftragForm({ id }: Props) {
         angebots_betrag: darfPreiseSehen && existing.angebots_betrag != null ? String(existing.angebots_betrag) : "",
         waehrung: darfPreiseSehen ? existing.waehrung || "CHF" : "CHF",
         verantwortlicher: existing.verantwortlicher || "",
+        firma_nr: Number(existing.firma_nr) === 2 ? 2 : 1,
         wiederkehrend_interval: (existing as any).wiederkehrend_interval || null,
       });
     }
@@ -300,6 +320,29 @@ export default function AuftragForm({ id }: Props) {
                 onChange={(v) => setField("verantwortlicher", v)}
               />
             </div>
+            {(firma2Name || form.firma_nr === 2) && (
+              <div>
+                <Label>Rechnung stellt</Label>
+                <Select
+                  value={String(form.firma_nr)}
+                  onValueChange={(v) => setField("firma_nr", Number(v) === 2 ? 2 : 1)}
+                  disabled={firmaGesperrt}
+                >
+                  <SelectTrigger data-testid="select-firma-nr" className="mt-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">{firma1Name}</SelectItem>
+                    <SelectItem value="2">{firma2Name || "Zweite Firma (in den Einstellungen eintragen)"}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {firmaGesperrt
+                    ? "Es gibt schon eine Rechnung. Die Firma kann nicht mehr geändert werden."
+                    : "Bestimmt Firmenname, UID, IBAN und QR-Zahlteil auf allen Dokumenten dieses Auftrags."}
+                </p>
+              </div>
+            )}
             <div>
               <Label htmlFor="start_datum">Startdatum</Label>
               <Input id="start_datum" type="date" data-testid="input-start-datum" value={form.start_datum} onChange={(e) => setField("start_datum", e.target.value)} className="mt-1" />

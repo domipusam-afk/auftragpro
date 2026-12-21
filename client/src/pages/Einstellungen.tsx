@@ -82,6 +82,74 @@ function useSaveEinstellung() {
 
 // ─── Tab: Allgemein (Firmendaten) ──────────────────────────────────────────────
 
+// Zweite Rechnungsfirma: nur Firmenname, UID/MWST-Nr. und IBAN weichen ab.
+// Logo, Adresse, Telefon und E-Mail bleiben wie bei der Hauptfirma.
+function ZweiteFirmaCard({ settings }: { settings: EinstellungMap }) {
+  const { toast } = useToast();
+  const keys = ["firma2_firmenname", "firma2_uid_nummer", "firma2_bank_iban", "firma2_bank_name"] as const;
+  const aus = (s: EinstellungMap) => ({
+    firma2_firmenname: s.firma2_firmenname || "",
+    firma2_uid_nummer: s.firma2_uid_nummer || "",
+    firma2_bank_iban: s.firma2_bank_iban || "",
+    firma2_bank_name: s.firma2_bank_name || "",
+  });
+  const [felder, setFelder] = useState(aus(settings));
+  useEffect(() => {
+    if (Object.keys(settings).length === 0) return;
+    setFelder(aus(settings));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.firma2_firmenname, settings.firma2_uid_nummer, settings.firma2_bank_iban, settings.firma2_bank_name]);
+
+  async function speichern() {
+    try {
+      for (const k of keys) {
+        await apiRequest("PUT", `/api/einstellungen/${k}`, { wert: felder[k].trim() });
+      }
+      queryClient.invalidateQueries({ queryKey: ["/api/einstellungen"] });
+      toast({ title: "Zweite Firma gespeichert" });
+    } catch {
+      toast({ title: "Fehler beim Speichern", variant: "destructive" });
+    }
+  }
+
+  const feld = (label: string, key: (typeof keys)[number], placeholder: string) => (
+    <div className="space-y-1">
+      <Label className="text-xs text-muted-foreground">{label}</Label>
+      <Input
+        value={felder[key]}
+        onChange={(e) => setFelder((p) => ({ ...p, [key]: e.target.value }))}
+        placeholder={placeholder}
+        data-testid={`input-${key}`}
+      />
+    </div>
+  );
+
+  return (
+    <Card className="p-6 bg-card">
+      <div className="flex items-center gap-2 mb-1">
+        <Building2 className="h-5 w-5" style={{ color: "hsl(var(--primary))" }} />
+        <h2 className="font-semibold" style={{ fontFamily: "var(--font-display)" }}>Zweite Firma (optional)</h2>
+      </div>
+      <p className="text-xs text-muted-foreground mb-4">
+        Für Aufträge, die über eine zweite Firma abgerechnet werden. Logo, Adresse, Telefon und E-Mail bleiben gleich.
+        Im Auftrag wählst du dann unter &laquo;Rechnung stellt&raquo; diese Firma. Alle Dokumente dieses Auftrags bekommen deren Name, UID/MWST-Nr. und IBAN samt QR-Zahlteil.
+      </p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {feld("Firmenname", "firma2_firmenname", "Schneggenburger Montage GmbH")}
+        {feld("UID- / MWST-Nummer", "firma2_uid_nummer", "CHE-123.456.789 MWST")}
+        {feld("IBAN", "firma2_bank_iban", "CH.. .... .... .... .... .")}
+        {feld("Bank Name", "firma2_bank_name", "Raiffeisenbank")}
+      </div>
+      <div className="mt-4 pt-4 border-t">
+        <Button onClick={speichern} className="text-white" style={{ background: "#e8620a" }} data-testid="button-save-firma2">
+          <Save className="h-4 w-4 mr-2" />
+          Zweite Firma speichern
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
 function AllgemeinTab({ settings }: { settings: EinstellungMap }) {
   const { toast } = useToast();
   const save = useSaveEinstellung();
@@ -177,6 +245,7 @@ function AllgemeinTab({ settings }: { settings: EinstellungMap }) {
           </p>
         </div>
       </Card>
+      <ZweiteFirmaCard settings={settings} />
     </div>
   );
 }

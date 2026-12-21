@@ -1,3 +1,4 @@
+import { firmenProfilAnwenden } from "./firmenprofil";
 import type { Express, Request, Response } from "express";
 import type { Server } from "node:http";
 import multer from "multer";
@@ -316,6 +317,7 @@ export async function registerRoutes(
   // administrators may change it via the regular settings endpoint.
   const BRANDING_SETTING_KEYS = new Set<string>([
     "firmenname", "firmenlogo", "farbe_primaer", "produktname",
+    "firma2_firmenname", "firma2_uid_nummer", "firma2_bank_iban", "firma2_bank_name",
   ]);
 
   async function ladeTenantEinstellungen(identity: DashboardPreferenceIdentity): Promise<Array<{ schluessel: string; wert: string | null }>> {
@@ -340,6 +342,7 @@ export async function registerRoutes(
   function firmennameAusSettings(settings: Record<string, string>): string {
     return settings.firmenname?.trim() || "AuftragsPro";
   }
+
   const PUBLIC_SETTING_KEYS = new Set<string>([
     "login_hintergrund",
   ]);
@@ -1192,6 +1195,8 @@ export async function registerRoutes(
         rechnungs_betrag: null,
         waehrung: body.waehrung || "CHF",
         verantwortlicher: body.verantwortlicher || null,
+        // Welche Firma die Rechnung stellt: 1 = Hauptfirma (Standard), 2 = zweite Firma.
+        firma_nr: Number(body.firma_nr) === 2 ? 2 : 1,
         erstellt: now,
         aktualisiert: now,
         tenant_id: identity.tenantId,
@@ -1311,6 +1316,27 @@ export async function registerRoutes(
           delete allowed.angebots_betrag;
           offerteHatVorrang = true;
         }
+      }
+
+      // Rechnungsfirma: nur 1 oder 2. Sobald es eine Rechnung zum Auftrag gibt, darf die
+      // Firma nicht mehr gewechselt werden (sonst wuerde die bestehende Rechnung mit
+      // anderer UID/IBAN neu gedruckt).
+      if ("firma_nr" in body) {
+        const neueFirma = Number(body.firma_nr) === 2 ? 2 : 1;
+        const { data: aktuell } = await identity.client
+          .from("auftraege").select("firma_nr").eq("id", id).eq("tenant_id", identity.tenantId).maybeSingle();
+        if (!aktuell) return res.status(404).json({ message: "Auftrag nicht gefunden." });
+        if (Number(aktuell.firma_nr || 1) !== neueFirma) {
+          const { data: vorhandeneRechnungen, error: rFehler } = await identity.client
+            .from("rechnungen").select("id").eq("auftrag_id", id).eq("tenant_id", identity.tenantId).limit(1);
+          if (rFehler) throw rFehler;
+          if (vorhandeneRechnungen && vorhandeneRechnungen.length > 0) {
+            return res.status(409).json({
+              message: "Die Rechnungsfirma kann nicht mehr geändert werden, weil für diesen Auftrag schon eine Rechnung besteht. Zuerst die Rechnung löschen.",
+            });
+          }
+        }
+        allowed.firma_nr = neueFirma;
       }
 
       allowed.aktualisiert = new Date().toISOString();
@@ -2083,8 +2109,21 @@ export async function registerRoutes(
     // Vereinfachung: Der Slogan steht immer direkt unter dem Logo (gleiche horizontale
     // Position). Ein gespeicherter slogan_offset_x wird ignoriert.
     const sloganOffX = logoOffX;
-    const einl       = (v.einleitung !== undefined && v.einleitung !== null) ? v.einleitung : (data.einleitung || "");
-    const schl       = (v.schluss !== undefined && v.schluss !== null) ? v.schluss : (data.schluss || "");
+    // Vorlagentexte nennen den Namen der Hauptfirma (z.B. "Mit freundlichen Grüssen,
+    // Schneggenburger GmbH"). Bei einem Dokument der zweiten Firma wird dieser Name
+    // durch den Namen der zweiten Firma ersetzt.
+    let hauptFirmaName = "";
+    {
+      const { data: fnRow } = await supabase.from("einstellungen").select("wert")
+        .eq("tenant_id", tenantId).eq("schluessel", "firmenname").maybeSingle();
+      hauptFirmaName = (fnRow?.wert || "").trim();
+    }
+    const firmaTextErsetzen = (t: string): string =>
+      hauptFirmaName && data.firma && hauptFirmaName !== data.firma
+        ? t.split(hauptFirmaName).join(data.firma)
+        : t;
+    const einl       = firmaTextErsetzen((v.einleitung !== undefined && v.einleitung !== null) ? v.einleitung : (data.einleitung || ""));
+    const schl       = firmaTextErsetzen((v.schluss !== undefined && v.schluss !== null) ? v.schluss : (data.schluss || ""));
     // Bug-Fix: Skonto-/Zahlungstext im Fusstext ist in der DB-Vorlage statisch hinterlegt
     // (mit unausgefuellten Platzhaltern "CHF X"/"CHF XX") und wurde bisher unveraendert
     // auf jeder Rechnung angezeigt, unabhaengig davon, ob fuer den Auftrag ueberhaupt ein
@@ -2092,7 +2131,7 @@ export async function registerRoutes(
     // berechneten skontoText mitgibt, ersetzt dieser die erste Zeile/den ersten Absatz des
     // gespeicherten Fusstexts (die Zahlungsbedingungen), der Rest (Mahnung, Reklamationen
     // etc.) bleibt unveraendert erhalten.
-    let fusstext   = v.fusstext || "";
+    let fusstext   = firmaTextErsetzen(v.fusstext || "");
     if (data.skontoText) {
       // Erster Absatz (bis zur ersten Leerzeile) = Zahlungsbedingungen-Satz, wird ersetzt.
       const teile = fusstext.split(/\n\s*\n/);
@@ -2978,7 +3017,12 @@ export async function registerRoutes(
       }
 
       // Firmendaten
-      const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      let sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      {
+        const profil = firmenProfilAnwenden(sMap, auftrag?.firma_nr);
+        if (profil.fehler) return res.status(400).json({ message: profil.fehler });
+        sMap = profil.sMap;
+      }
 
       // Kundenadresse Priorität: 1) Offerte 2) Kundendatenbank 3) Auftrag
       const kundeName = quelleOfferte?.empfaenger_name || auftrag?.kunde || rechnung.kunde_name || "";
@@ -5392,7 +5436,12 @@ export async function registerRoutes(
         }
       }
 
-      const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      let sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      {
+        const profil = firmenProfilAnwenden(sMap, auftrag?.firma_nr);
+        if (profil.fehler) return res.status(400).json({ message: profil.fehler });
+        sMap = profil.sMap;
+      }
 
       const positionen: any[] = rechnung?.positionen && Array.isArray(rechnung.positionen) ? rechnung.positionen : [];
       const subtotal   = positionen.reduce((s: number, p: any) => s + Number(p.total ?? (Number(p.menge||0)*Number(p.einzelpreis||0))), 0);
@@ -5991,7 +6040,12 @@ export async function registerRoutes(
         : { data: null };
       const { ansprechpersonIntern: bodyIntern, ansprechpersonExtern: bodyExtern } = req.body || {};
 
-      const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      let sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      {
+        const profil = firmenProfilAnwenden(sMap, auftrag?.firma_nr);
+        if (profil.fehler) return res.status(400).json({ message: profil.fehler });
+        sMap = profil.sMap;
+      }
 
       const positionen: any[] = Array.isArray(offerte.positionen) ? offerte.positionen : [];
       const subtotal     = positionen.reduce((s: number, p: any) => s + Number(p.total ?? (Number(p.menge||0)*Number(p.einzelpreis||0))), 0);
@@ -6068,7 +6122,12 @@ export async function registerRoutes(
         ? await supabase.from("auftraege").select("*").eq("id", offerte.auftrag_id).single()
         : { data: null };
 
-      const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      let sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      {
+        const profil = firmenProfilAnwenden(sMap, auftrag?.firma_nr);
+        if (profil.fehler) return res.status(400).json({ message: profil.fehler });
+        sMap = profil.sMap;
+      }
 
       const positionen: any[] = Array.isArray(offerte.positionen) ? offerte.positionen : (typeof offerte.positionen === "string" ? JSON.parse(offerte.positionen) : []);
       const subtotal     = positionen.reduce((s: number, p: any) => s + Number(p.total ?? (Number(p.menge||0)*Number(p.einzelpreis||0))), 0);
@@ -6859,7 +6918,12 @@ export async function registerRoutes(
       if (!auftrag) return res.status(404).json({ message: "Auftrag nicht gefunden" });
 
       // Load Firmendaten
-      const offSMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      let offSMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      {
+        const profil = firmenProfilAnwenden(offSMap, auftrag?.firma_nr);
+        if (profil.fehler) return res.status(400).json({ message: profil.fehler });
+        offSMap = profil.sMap;
+      }
 
       // Load PDF-Vorlage (aus Einstellungen)
       const docTyp = typ === "vorkalkulation" ? "vorkalkulation" : "nachkalkulation";
@@ -8308,7 +8372,12 @@ export async function registerRoutes(
       const { data: auftrag, error: aErr } = await identity.client.from("auftraege").select("*").eq("id", id).eq("tenant_id", identity.tenantId).maybeSingle();
       if (aErr || !auftrag) throw new Error("Auftrag nicht gefunden");
 
-      const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      let sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      {
+        const profil = firmenProfilAnwenden(sMap, auftrag?.firma_nr);
+        if (profil.fehler) return res.status(400).json({ message: profil.fehler });
+        sMap = profil.sMap;
+      }
 
       // Positionen laden — zuerst Offerte, dann Rechnung als Fallback (JSONB-Spalten)
       let positionen: any[] = [];
@@ -8396,7 +8465,12 @@ export async function registerRoutes(
       const { data: auftrag, error: aErr } = await identity.client.from("auftraege").select("*").eq("id", id).eq("tenant_id", identity.tenantId).maybeSingle();
       if (aErr || !auftrag) throw new Error("Auftrag nicht gefunden");
 
-      const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      let sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      {
+        const profil = firmenProfilAnwenden(sMap, auftrag?.firma_nr);
+        if (profil.fehler) return res.status(400).json({ message: profil.fehler });
+        sMap = profil.sMap;
+      }
 
       // Positionen aus verknüpfter Offerte oder Auftragspositionen
       let positionen: any[] = [];
@@ -8465,7 +8539,12 @@ export async function registerRoutes(
       if (aErr || !auftrag) throw new Error("Auftrag nicht gefunden");
 
       const { data: garantien } = await identity.client.from("garantien").select("*").eq("auftrag_id", id).eq("tenant_id", identity.tenantId);
-      const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      let sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
+      {
+        const profil = firmenProfilAnwenden(sMap, auftrag?.firma_nr);
+        if (profil.fehler) return res.status(400).json({ message: profil.fehler });
+        sMap = profil.sMap;
+      }
 
       const pdfDoc = await PDFDocument.create();
       const font = await pdfDoc.embedFont(StandardFonts.Helvetica);

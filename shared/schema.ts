@@ -51,6 +51,8 @@ export interface Auftrag {
   rechnungs_betrag?: number | null;
   waehrung: string;
   verantwortlicher?: string | null;
+  /** Welche Firma die Rechnung stellt: 1 = Hauptfirma (Standard), 2 = zweite Firma. */
+  firma_nr?: number | null;
   erstellt?: string;
   aktualisiert?: string;
   /** Von GET /api/auftraege ergänzt: Anzahl zugehöriger Rechnungen. */
