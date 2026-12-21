@@ -49,6 +49,7 @@ const TENANT_TABLES = new Set([
   "mahnungen",
   "kalkulationen",
   "eingangsrechnungen",
+  "spesen",
   "offerten",
   "auftrag_kommentare",
   "garantien",

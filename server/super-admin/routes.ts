@@ -47,6 +47,7 @@ const TENANT_DELETE_TABLES = [
   "mahnungen",
   "zeiteintraege",
   "eingangsrechnungen",
+  "spesen",
   "offerten",
   "rechnungen",
   "tagesrapporte",

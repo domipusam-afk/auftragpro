@@ -41,6 +41,7 @@ import Lohnabrechnung from "@/pages/Lohnabrechnung";
 import Stundenauswertung from "@/pages/Stundenauswertung";
 import Lieferanten from "@/pages/Lieferanten";
 import GarantieUebersicht from "@/pages/GarantieUebersicht";
+import Spesen from "@/pages/Spesen";
 import VorkalkulationDetail from "@/pages/VorkalkulationDetail";
 import NachkalkulationDetail from "@/pages/NachkalkulationDetail";
 import VorkalkulationUebersicht from "@/pages/VorkalkulationUebersicht";
@@ -100,6 +101,7 @@ function AppRouter() {
       <Route path="/lohnabrechnung">{() => <Geschuetzt modul="ressourcen_lohnabrechnung" label="Lohnabrechnung"><Lohnabrechnung /></Geschuetzt>}</Route>
       <Route path="/stundenauswertung">{() => <Geschuetzt modul="ressourcen_stundenauswertung" label="Stundenauswertung"><Stundenauswertung /></Geschuetzt>}</Route>
       <Route path="/lieferanten">{() => <Geschuetzt modul="einkauf_lieferanten_material" label="Lieferanten & Material"><Lieferanten /></Geschuetzt>}</Route>
+      <Route path="/spesen">{() => <Geschuetzt modul="finanzmanagement_spesen" label="Spesen"><Spesen /></Geschuetzt>}</Route>
       <Route path="/garantien">{() => <Geschuetzt modul="finanzmanagement_garantien" label="Garantieübersicht"><GarantieUebersicht /></Geschuetzt>}</Route>
       <Route path="/vorkalkulation-uebersicht">{() => <Geschuetzt modul="kalkulation_vorkalkulation" label="Vorkalkulation"><VorkalkulationUebersicht /></Geschuetzt>}</Route>
       <Route path="/nachkalkulation-uebersicht">{() => <Geschuetzt modul="kalkulation_nachkalkulation" label="Nachkalkulation"><NachkalkulationUebersicht /></Geschuetzt>}</Route>

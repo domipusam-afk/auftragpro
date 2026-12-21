@@ -20,6 +20,7 @@ import {
   AlertTriangle,
   Calculator,
   Receipt,
+  HandCoins,
   TrendingUp,
   TrendingDown,
   ChevronDown,
@@ -72,6 +73,7 @@ const FINANZ_NAV = [
   { href: "/mahnwesen", label: "Mahnwesen", icon: AlertTriangle, berechtigung: "finanzmanagement_mahnwesen" as const },
   { href: "/mwst", label: "MWST-Abrechnung", icon: ReceiptText, berechtigung: "finanzmanagement_mwst" as const },
   { href: "/eingangsrechnungen", label: "Eingangsrechnungen", icon: Receipt, berechtigung: "finanzmanagement_eingangsrechnungen" as const },
+  { href: "/spesen", label: "Spesen", icon: HandCoins, berechtigung: "finanzmanagement_spesen" as const },
   { href: "/garantien", label: "Garantieübersicht", icon: BadgeCheck, berechtigung: "finanzmanagement_garantien" as const },
 ];
 

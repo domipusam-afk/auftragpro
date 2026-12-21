@@ -5298,6 +5298,81 @@ export async function registerRoutes(
     } catch (e) { res.status(500).json({ message: asError(e) }); }
   });
 
+  // ─── Spesen ───────────────────────────────────────────────────────────────────
+  // Auslagen von Mitarbeitern, die von der Firma zurueckerstattet werden. "Abhaken" = ausbezahlt_am setzen.
+  const SPESEN_KATEGORIEN = ["Material", "Fahrt / Reise", "Verpflegung", "Parkplatz", "Werkzeug", "Übriges"];
+  const heuteZuerich = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
+
+  app.get("/api/spesen", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const { data, error } = await identity.client.from("spesen").select("*")
+        .eq("tenant_id", identity.tenantId).order("datum", { ascending: false }).order("erstellt", { ascending: false });
+      if (error) throw error;
+      res.json(data || []);
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  app.post("/api/spesen", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const b = req.body || {};
+      const mitarbeiter = String(b.mitarbeiter ?? "").trim();
+      if (!mitarbeiter) return res.status(400).json({ message: "Bitte einen Mitarbeiter wählen." });
+      const datum = String(b.datum ?? "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(datum)) return res.status(400).json({ message: "Bitte ein gültiges Datum angeben." });
+      const betrag = Math.round(parseFloat(String(b.betrag ?? "").replace(",", ".")) * 100) / 100;
+      if (!Number.isFinite(betrag) || betrag <= 0 || betrag > 1000000) return res.status(400).json({ message: "Bitte einen Betrag grösser als 0 angeben." });
+      const kategorie = SPESEN_KATEGORIEN.includes(String(b.kategorie)) ? String(b.kategorie) : "Übriges";
+      const eintrag = {
+        id: uid(),
+        tenant_id: identity.tenantId,
+        mitarbeiter,
+        datum,
+        kategorie,
+        beschreibung: typeof b.beschreibung === "string" ? b.beschreibung.trim().slice(0, 500) : "",
+        betrag,
+        waehrung: "CHF",
+        auftrag_id: b.auftrag_id ? String(b.auftrag_id) : null,
+        ausbezahlt_am: null,
+      };
+      const { data, error } = await identity.client.from("spesen").insert(eintrag).select().single();
+      if (error) throw error;
+      res.json(data);
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  // Haken setzen/entfernen: { ausbezahlt: true | false }
+  app.patch("/api/spesen/:id", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      if (typeof req.body?.ausbezahlt !== "boolean") return res.status(400).json({ message: "Angabe 'ausbezahlt' fehlt." });
+      const { data, error } = await identity.client.from("spesen")
+        .update({ ausbezahlt_am: req.body.ausbezahlt ? heuteZuerich() : null })
+        .eq("id", req.params.id).eq("tenant_id", identity.tenantId).select().maybeSingle();
+      if (error) throw error;
+      if (!data) return res.status(404).json({ message: "Spesen-Eintrag nicht gefunden." });
+      res.json(data);
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  app.delete("/api/spesen/:id", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const { data: vorhanden } = await identity.client.from("spesen").select("id,ausbezahlt_am")
+        .eq("id", req.params.id).eq("tenant_id", identity.tenantId).maybeSingle();
+      if (!vorhanden) return res.status(404).json({ message: "Spesen-Eintrag nicht gefunden." });
+      if (vorhanden.ausbezahlt_am) return res.status(409).json({ message: "Ausbezahlte Spesen können nicht gelöscht werden. Entferne zuerst den Haken." });
+      const { error } = await identity.client.from("spesen").delete().eq("id", req.params.id).eq("tenant_id", identity.tenantId);
+      if (error) throw error;
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
   // ─── Eingangsrechnungen ───────────────────────────────────────────────────────
   app.get("/api/eingangsrechnungen", async (req, res) => {
     try {

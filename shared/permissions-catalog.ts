@@ -38,6 +38,7 @@ export const PERMISSIONS_CATALOG = [
   { key: "finanzmanagement_mahnwesen", scope: "unterpunkt", module: "finanzmanagement", name: "Mahnwesen", description: "Offene Rechnungen und Mahnungen", adminOnly: false },
   { key: "finanzmanagement_mwst", scope: "unterpunkt", module: "finanzmanagement", name: "MWST-Abrechnung", description: "MWST-Auswertung", adminOnly: false },
   { key: "finanzmanagement_eingangsrechnungen", scope: "unterpunkt", module: "finanzmanagement", name: "Eingangsrechnungen", description: "Eingangsrechnungen verwalten", adminOnly: false },
+  { key: "finanzmanagement_spesen", scope: "unterpunkt", module: "finanzmanagement", name: "Spesen", description: "Spesen erfassen und als ausbezahlt abhaken", adminOnly: false },
   { key: "finanzmanagement_garantien", scope: "unterpunkt", module: "finanzmanagement", name: "Garantieübersicht", description: "Garantien verwalten", adminOnly: false },
   { key: "einkauf", scope: "module", name: "Einkauf", description: "Lieferanten, Material und Lager", adminOnly: false, defaultForEmployee: true },
   { key: "einkauf_lieferanten_material", scope: "unterpunkt", module: "einkauf", name: "Lieferanten & Material", description: "Lieferanten und Material verwalten", adminOnly: false },
