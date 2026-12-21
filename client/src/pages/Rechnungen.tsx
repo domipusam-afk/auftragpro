@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useBranding } from "@/lib/branding";
+import { useFirmen, type FirmaNr } from "@/lib/firmen";
 import { cn } from "@/lib/utils";
 import type { Rechnung, Auftrag } from "@shared/schema";
 import { rechnungBruttoBetrag } from "@shared/schema";
@@ -69,13 +70,9 @@ function statusBadge(r: Rechnung) {
 
 export default function Rechnungen() {
   const branding = useBranding();
-  // Name der zweiten Rechnungsfirma (nur fuer den Gruss im E-Mail-Text)
-  const { data: einstellungenFirma = [] } = useQuery<{ schluessel: string; wert: string }[]>({
-    queryKey: ["/api/einstellungen"],
-    queryFn: () => apiRequest("GET", "/api/einstellungen").then((r) => r.json()),
-    staleTime: 60_000,
-  });
-  const firma2Name = einstellungenFirma.find((e) => e.schluessel === "firma2_firmenname")?.wert?.trim() || "";
+  // Export: immer genau eine Firma (eigene UID/MWST-Nr.), nie vermischt.
+  const firmen = useFirmen();
+  const [exportFirma, setExportFirma] = useState<FirmaNr>(1);
   const { confirm: confirmDel, ConfirmDialog: RechnungConfirmDialog } = useConfirm();
   const { toast } = useToast();
   const [exportZeitraum, setExportZeitraum] = useState("jahr");
@@ -149,8 +146,8 @@ export default function Rechnungen() {
     setExportLoading(true);
     try {
       await downloadWithAuth(
-        `/api/export/q3?zeitraum=${encodeURIComponent(exportZeitraum)}`,
-        `Banana-Export_${exportZeitraum}_${new Date().getFullYear()}.csv`,
+        `/api/export/q3?zeitraum=${encodeURIComponent(exportZeitraum)}&firma=${exportFirma}`,
+        `Banana-Export_${exportZeitraum}_${new Date().getFullYear()}${exportFirma === 2 ? "_Firma2" : ""}.csv`,
       );
       toast({ title: "Export erfolgreich", description: "CSV-Datei wurde heruntergeladen. In Banana: Datei → Zeilen importieren." });
     } catch (error) {
@@ -272,6 +269,20 @@ export default function Rechnungen() {
         </p>
       </div>
 
+      {firmen.hatZweiteFirma && (
+        <Card className="p-3 flex flex-col sm:flex-row sm:items-center gap-2 bg-card" data-testid="export-firma-wahl">
+          <p className="text-sm font-medium">Export für Firma</p>
+          <Select value={String(exportFirma)} onValueChange={(v) => setExportFirma(Number(v) === 2 ? 2 : 1)}>
+            <SelectTrigger className="h-8 text-xs sm:w-72" data-testid="select-export-firma"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="1">{firmen.firma1Name}</SelectItem>
+              <SelectItem value="2">{firmen.firma2Name}</SelectItem>
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">Jede Firma hat ihre eigene Buchhaltung. Die Exporte enthalten nur Belege dieser Firma.</p>
+        </Card>
+      )}
+
       {/* Export-Bereich: beide Cards nebeneinander, auf Mobile untereinander */}
       <div className="flex flex-col lg:flex-row gap-3">
         {/* FIBU-Export (Abacus/Banana/Bexio) */}
@@ -284,7 +295,7 @@ export default function Rechnungen() {
             <Button size="sm" variant="outline" className="h-8 text-xs gap-1.5" style={{ borderColor: "#1a3a6b", color: "#1a3a6b" }}
               onClick={async () => {
                 try {
-                  await downloadWithAuth("/api/export/fibu?typ=ausgangsrechnungen", "fibu-ausgangsrechnungen.csv");
+                  await downloadWithAuth(`/api/export/fibu?typ=ausgangsrechnungen&firma=${exportFirma}`, "fibu-ausgangsrechnungen.csv");
                 } catch (error) {
                   toast({ title: "Export fehlgeschlagen", description: error instanceof Error ? error.message : "Der Export konnte nicht heruntergeladen werden.", variant: "destructive" });
                 }
@@ -294,7 +305,7 @@ export default function Rechnungen() {
             <Button size="sm" variant="outline" className="h-8 text-xs gap-1.5" style={{ borderColor: "#6b4c2a", color: "#6b4c2a" }}
               onClick={async () => {
                 try {
-                  await downloadWithAuth("/api/export/fibu?typ=eingangsrechnungen", "fibu-eingangsrechnungen.csv");
+                  await downloadWithAuth(`/api/export/fibu?typ=eingangsrechnungen&firma=${exportFirma}`, "fibu-eingangsrechnungen.csv");
                 } catch (error) {
                   toast({ title: "Export fehlgeschlagen", description: error instanceof Error ? error.message : "Der Export konnte nicht heruntergeladen werden.", variant: "destructive" });
                 }
@@ -304,7 +315,7 @@ export default function Rechnungen() {
             <Button size="sm" variant="outline" className="h-8 text-xs gap-1.5" style={{ borderColor: "#e8620a", color: "#e8620a" }}
               onClick={async () => {
                 try {
-                  await downloadWithAuth("/api/export/fibu", "fibu-export.csv");
+                  await downloadWithAuth(`/api/export/fibu?firma=${exportFirma}`, "fibu-export.csv");
                 } catch (error) {
                   toast({ title: "Export fehlgeschlagen", description: error instanceof Error ? error.message : "Der Export konnte nicht heruntergeladen werden.", variant: "destructive" });
                 }
@@ -382,7 +393,12 @@ export default function Rechnungen() {
                   const a = aMap.get(r.auftrag_id);
                   return (
                     <tr key={r.id} className="hover:bg-muted/30 transition-colors" data-testid={`row-rechnung-${r.id}`}>
-                      <td className="px-4 py-3 font-mono text-xs font-semibold">{r.nr}</td>
+                      <td className="px-4 py-3 font-mono text-xs font-semibold">
+                        {r.nr}
+                        {firmen.hatZweiteFirma && (
+                          <div className="font-sans font-normal text-[10px] text-muted-foreground">{firmen.name(a?.firma_nr)}</div>
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         {a ? (
                           <Link href={`/auftraege/${a.id}`}>
@@ -464,7 +480,7 @@ export default function Rechnungen() {
 erbeiliegend senden wir Ihnen Ihre Rechnung ${r.nr} über CHF ${rechnungBruttoBetrag(r.betrag).toFixed(2)}.
 
 Freundliche Grüsse
-${Number((a as any)?.firma_nr) === 2 && firma2Name ? firma2Name : branding.firmenname}`,
+${Number((a as any)?.firma_nr) === 2 && firmen.firma2Name ? firmen.firma2Name : branding.firmenname}`,
                               refId: r.id,
                             })}
                           >

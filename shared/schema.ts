@@ -71,6 +71,8 @@ export interface FinanzenUebersichtZeile {
   nr: string;
   titel: string;
   kunde: string;
+  /** Rechnungsfirma des Auftrags: 1 = Hauptfirma, 2 = zweite Firma. */
+  firma_nr?: number;
   waehrung: string;
   /** Summe aller Rechnungen exkl. MWST (direkt aus der Tabelle "rechnungen"). */
   umsatz_netto: number;

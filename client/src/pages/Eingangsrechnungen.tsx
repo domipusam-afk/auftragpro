@@ -20,10 +20,12 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { formatCHF, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Auftrag } from "@shared/schema";
+import { useFirmen } from "@/lib/firmen";
 
 interface Eingangsrechnung {
   id: string;
   auftrag_id?: string;
+  firma_nr?: number;
   lieferant: string;
   betrag: number;
   waehrung: string;
@@ -51,6 +53,8 @@ export default function Eingangsrechnungen() {
   const [beschreibung, setBeschreibung] = useState("");
   const [selectedAuftrag, setSelectedAuftrag] = useState("none");
   const [filterStatus, setFilterStatus] = useState("alle");
+  const firmen = useFirmen();
+  const [firmaNr, setFirmaNr] = useState<1 | 2>(1);
 
   const { data: auftraege = [] } = useQuery<Auftrag[]>({
     queryKey: ["/api/auftraege"],
@@ -71,6 +75,7 @@ export default function Eingangsrechnungen() {
         faellig_datum: faelligDatum || null,
         beschreibung,
         auftrag_id: selectedAuftrag === "none" ? null : selectedAuftrag,
+        firma_nr: firmaNr,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/eingangsrechnungen"] });
@@ -164,6 +169,22 @@ export default function Eingangsrechnungen() {
               </SelectContent>
             </Select>
           </div>
+          {firmen.hatZweiteFirma && (
+            <div>
+              <Label className="text-xs">Für Firma</Label>
+              {selectedAuftrag === "none" ? (
+                <Select value={String(firmaNr)} onValueChange={(v) => setFirmaNr(Number(v) === 2 ? 2 : 1)}>
+                  <SelectTrigger data-testid="select-beleg-firma"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">{firmen.firma1Name}</SelectItem>
+                    <SelectItem value="2">{firmen.firma2Name}</SelectItem>
+                  </SelectContent>
+                </Select>
+              ) : (
+                <p className="text-xs text-muted-foreground pt-2">Folgt automatisch der Firma des Auftrags.</p>
+              )}
+            </div>
+          )}
           <div>
             <Label className="text-xs">Beschreibung (optional)</Label>
             <Input value={beschreibung} onChange={(e) => setBeschreibung(e.target.value)} placeholder="Was wurde geliefert?" />
@@ -216,6 +237,9 @@ export default function Eingangsrechnungen() {
                       <Badge variant="outline" className={cn(STATUS_COLOR[r.status] || "")}>
                         {r.status.charAt(0).toUpperCase() + r.status.slice(1)}
                       </Badge>
+                      {firmen.hatZweiteFirma && Number(r.firma_nr) === 2 && (
+                        <Badge variant="outline" className="text-[10px]">{firmen.firma2Name}</Badge>
+                      )}
                       <span className="text-sm font-bold" style={{ color: "#e8620a" }}>
                         {formatCHF(r.betrag)}
                       </span>

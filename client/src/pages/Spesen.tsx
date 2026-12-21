@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import { formatCHF, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useFirmen } from "@/lib/firmen";
 import { belegVorbereiten, belegOeffnen } from "@/lib/belegDatei";
 import type { Auftrag } from "@shared/schema";
 
@@ -31,6 +32,7 @@ interface Spese {
   hat_beleg?: boolean;
   waehrung: string;
   auftrag_id?: string | null;
+  firma_nr?: number;
   ausbezahlt_am?: string | null;
 }
 
@@ -56,6 +58,8 @@ export default function Spesen() {
   const [betrag, setBetrag] = useState("");
   const [beschreibung, setBeschreibung] = useState("");
   const [auftragId, setAuftragId] = useState("none");
+  const firmen = useFirmen();
+  const [firmaNr, setFirmaNr] = useState<1 | 2>(1);
   const [mwstSatz, setMwstSatz] = useState("8.1");
   const [beleg, setBeleg] = useState<File | null>(null);
   const belegInput = useRef<HTMLInputElement>(null);
@@ -106,6 +110,7 @@ export default function Spesen() {
         mwst_satz: mwstSatz,
         beschreibung,
         auftrag_id: auftragId === "none" ? null : auftragId,
+        firma_nr: firmaNr,
       });
       const neu = await r.json();
       let belegFehler: string | null = null;
@@ -275,6 +280,22 @@ export default function Spesen() {
               </SelectContent>
             </Select>
           </div>
+          {firmen.hatZweiteFirma && (
+            <div>
+              <Label className="text-xs">Für Firma</Label>
+              {auftragId === "none" ? (
+                <Select value={String(firmaNr)} onValueChange={(v) => setFirmaNr(Number(v) === 2 ? 2 : 1)}>
+                  <SelectTrigger data-testid="select-beleg-firma"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">{firmen.firma1Name}</SelectItem>
+                    <SelectItem value="2">{firmen.firma2Name}</SelectItem>
+                  </SelectContent>
+                </Select>
+              ) : (
+                <p className="text-xs text-muted-foreground pt-2">Folgt automatisch der Firma des Auftrags.</p>
+              )}
+            </div>
+          )}
           <div>
             <Label className="text-xs">Beschreibung</Label>
             <Input value={beschreibung} onChange={(e) => setBeschreibung(e.target.value)} placeholder="z.B. Schrauben im Baumarkt" />
@@ -353,6 +374,9 @@ export default function Spesen() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold">{s.mitarbeiter}</span>
                       <Badge variant="outline">{s.kategorie}</Badge>
+                      {firmen.hatZweiteFirma && Number(s.firma_nr) === 2 && (
+                        <Badge variant="outline" className="text-[10px]">{firmen.firma2Name}</Badge>
+                      )}
                       <span className="text-sm font-bold" style={{ color: "#e8620a" }}>{formatCHF(Number(s.betrag))}</span>
                     </div>
                     <p className="text-xs text-muted-foreground">

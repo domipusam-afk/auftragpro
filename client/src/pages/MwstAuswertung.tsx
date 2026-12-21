@@ -13,6 +13,7 @@ import {
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
+import { useFirmen, type FirmaNr } from "@/lib/firmen";
 import { Receipt, TrendingUp, TrendingDown, AlertCircle, ChevronDown, ChevronUp, FileDown } from "lucide-react";
 
 const CHF = (n: number) =>
@@ -34,11 +35,14 @@ export default function MwstAuswertung() {
   const [quartal, setQuartal] = useState(currentQ);
   const [showAusgang, setShowAusgang] = useState(false);
   const [showEingang, setShowEingang] = useState(false);
+  // Jede Firma rechnet MWST mit ihrer eigenen UID ab, deshalb immer nur eine Firma anzeigen.
+  const firmen = useFirmen();
+  const [firma, setFirma] = useState<FirmaNr>(1);
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: ["/api/mwst/auswertung", jahr, quartal],
+    queryKey: ["/api/mwst/auswertung", jahr, quartal, firma],
     queryFn: () =>
-      apiRequest("GET", `/api/mwst/auswertung?jahr=${jahr}&quartal=${quartal}`).then((r) => r.json()),
+      apiRequest("GET", `/api/mwst/auswertung?jahr=${jahr}&quartal=${quartal}&firma=${firma}`).then((r) => r.json()),
   });
 
   const jahre = [String(currentYear), String(currentYear - 1), String(currentYear - 2)];
@@ -46,7 +50,8 @@ export default function MwstAuswertung() {
   const handlePdfExport = () => {
     if (!data) return;
     const lines = [
-      `MWST-Abrechnung ${branding.firmenname}`,
+      `MWST-Abrechnung ${data.firma?.name || branding.firmenname}`,
+      ...(data.firma?.uid ? [`UID/MWST-Nr.: ${data.firma.uid}`] : []),
       `Quartal: ${QUARTAL_LABELS[quartal]} ${jahr}`,
       `Zeitraum: ${data.von} bis ${data.bis}`,
       `MWST-Satz: ${data.mwstSatz}%`,
@@ -72,7 +77,7 @@ export default function MwstAuswertung() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `MWST-${quartal}-${jahr}.csv`;
+    a.download = `MWST-${quartal}-${jahr}${firma === 2 ? "-Firma2" : ""}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -99,6 +104,15 @@ export default function MwstAuswertung() {
 
       {/* Zeitraum-Auswahl */}
       <div className="flex gap-3 flex-wrap">
+        {firmen.hatZweiteFirma && (
+          <Select value={String(firma)} onValueChange={(v) => setFirma(Number(v) === 2 ? 2 : 1)}>
+            <SelectTrigger className="w-72" data-testid="select-mwst-firma"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="1">{firmen.firma1Name}</SelectItem>
+              <SelectItem value="2">{firmen.firma2Name}</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
         <div className="flex gap-1">
           {["1","2","3","4"].map((q) => (
             <Button
@@ -139,8 +153,11 @@ export default function MwstAuswertung() {
         <div className="space-y-4">
           {/* Zeitraum-Info */}
           <p className="text-sm text-muted-foreground">
-            {QUARTAL_LABELS[quartal]} {jahr} · {data.von} bis {data.bis} · MWST-Satz {data.mwstSatz}%
+            {data.firma?.name ? `${data.firma.name}${data.firma.uid ? " (" + data.firma.uid + ")" : ""} · ` : ""}{QUARTAL_LABELS[quartal]} {jahr} · {data.von} bis {data.bis} · MWST-Satz {data.mwstSatz}%
           </p>
+          {data.firma && data.firma.nr === 2 && !data.firma.vollstaendig && (
+            <p className="text-sm text-amber-700">Für die zweite Firma fehlen noch Angaben (Name, UID, IBAN) in den Einstellungen.</p>
+          )}
 
           {/* Ausgangsleistungen */}
           <Card className="overflow-hidden">

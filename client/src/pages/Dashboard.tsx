@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { useFirmen } from "@/lib/firmen";
 import { apiRequest } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -204,6 +205,7 @@ export default function Dashboard() {
   const darf_finanzen = hatZugriff("dashboard_finanzen");
   const darfNachkalkulation = hatZugriff("kalkulation_nachkalkulation");
   const darfFibuExport = hatZugriff("finanzmanagement_mwst");
+  const firmenDash = useFirmen();
   const darfPreiseSehen = hatZugriff("auftraege_preise_sichtbar");
 
   const { data: stats, isLoading: lStats, isError: statsError } = useQuery<Stats>({
@@ -474,7 +476,18 @@ export default function Dashboard() {
           <h2 className="text-base font-semibold bg-background/80 backdrop-blur-sm rounded px-1 inline-block" style={{ fontFamily: "var(--font-display)" }}>
             Finanzen Übersicht
           </h2>
-          {darfFibuExport && (
+          {darfFibuExport && firmenDash.hatZweiteFirma && (
+            <Link href="/rechnungen">
+              <a
+                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-card border border-border text-foreground font-medium shadow-sm hover:bg-muted transition-colors"
+                title="Der Export ist pro Firma getrennt und liegt unter Rechnungen"
+              >
+                <Download className="h-3.5 w-3.5" />
+                FIBU-Export (pro Firma)
+              </a>
+            </Link>
+          )}
+          {darfFibuExport && !firmenDash.hatZweiteFirma && (
             <button
               type="button"
               onClick={async () => {

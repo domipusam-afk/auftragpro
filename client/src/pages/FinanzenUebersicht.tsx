@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/tooltip";
 import { AlertCircle, ArrowRight, CheckCircle2, Clock, PiggyBank, Search, TrendingUp, Wallet } from "lucide-react";
 import { formatCHF, formatDate } from "@/lib/format";
+import { useFirmen } from "@/lib/firmen";
 import { finanzenSummen, type FinanzenUebersichtZeile } from "@shared/schema";
 
 function gewinnFarbe(wert: number) {
@@ -60,6 +61,8 @@ function Hinweis({ text }: { text: string }) {
 
 export default function FinanzenUebersicht() {
   const [search, setSearch] = useState("");
+  const firmen = useFirmen();
+  const [firmaFilter, setFirmaFilter] = useState<"alle" | "1" | "2">("alle");
 
   const { data = [], isLoading, isError } = useQuery<FinanzenUebersichtZeile[]>({
     queryKey: ["/api/finanzen/uebersicht"],
@@ -68,14 +71,15 @@ export default function FinanzenUebersicht() {
 
   const gefiltert = useMemo(() => {
     const s = search.toLowerCase();
-    if (!s) return data;
-    return data.filter(
+    const nachFirma = firmaFilter === "alle" ? data : data.filter((z) => String(Number(z.firma_nr) === 2 ? 2 : 1) === firmaFilter);
+    if (!s) return nachFirma;
+    return nachFirma.filter(
       (z) =>
         z.nr?.toLowerCase().includes(s) ||
         z.titel?.toLowerCase().includes(s) ||
         z.kunde?.toLowerCase().includes(s)
     );
-  }, [data, search]);
+  }, [data, search, firmaFilter]);
 
   const {
     anzahl: anzahlAbgerechnet,
@@ -112,6 +116,21 @@ export default function FinanzenUebersicht() {
           (Lohn, Material, Fremdleistungen und SOEK/Spesen).
         </p>
       </Card>
+
+      {firmen.hatZweiteFirma && (
+        <div className="flex gap-2 flex-wrap" data-testid="finanzen-firma-filter">
+          {([["alle", "Beide Firmen"], ["1", firmen.firma1Name], ["2", firmen.firma2Name]] as const).map(([wert, text]) => (
+            <button
+              key={wert}
+              type="button"
+              onClick={() => setFirmaFilter(wert)}
+              className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${firmaFilter === wert ? "bg-primary text-primary-foreground border-primary" : "text-muted-foreground border-border hover:border-primary"}`}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+      )}
 
       {isError && (
         <Card className="p-6 flex items-center gap-3 border-destructive/30 bg-destructive/5">

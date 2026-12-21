@@ -131,7 +131,7 @@ export async function ladeFinanzenUebersichtZeilen(
 ): Promise<FinanzenUebersichtZeile[]> {
   let auftraegeQuery = client
     .from("auftraege")
-    .select("id, nr, titel, kunde, waehrung, end_datum, erstellt")
+    .select("id, nr, titel, kunde, waehrung, end_datum, erstellt, firma_nr")
     .eq("status", "abgeschlossen");
   if (tenantId) auftraegeQuery = auftraegeQuery.eq("tenant_id", tenantId);
   const { data: auftraege, error } = await auftraegeQuery;
@@ -182,6 +182,7 @@ export async function ladeFinanzenUebersichtZeilen(
         nr: auftrag.nr,
         titel: auftrag.titel,
         kunde: auftrag.kunde,
+        firma_nr: Number(auftrag.firma_nr) === 2 ? 2 : 1,
         waehrung: auftrag.waehrung || "CHF",
         umsatz_netto: umsatzNetto,
         bezahlt_netto: bezahltNetto,

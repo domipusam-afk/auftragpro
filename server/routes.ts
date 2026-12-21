@@ -128,6 +128,8 @@ type DownloadExportQuery = {
   readonly bis?: string;
   readonly typ?: string;
   readonly zeitraum?: string;
+  /** "1" = Hauptfirma, "2" = zweite Firma. Ohne Angabe gilt Firma 1. */
+  readonly firma?: string;
 };
 
 type ExportDownloadInput = {
@@ -141,13 +143,18 @@ type DocumentDownloadInput = {
   readonly tenantId: string;
 };
 
+function firmaNrAusParam(value: unknown): 1 | 2 {
+  return String(value ?? "") === "2" ? 2 : 1;
+}
+
 function exportQueryFromRequest(req: Request): DownloadExportQuery {
-  const { von, bis, typ, zeitraum } = req.query;
+  const { von, bis, typ, zeitraum, firma } = req.query;
   return {
     von: typeof von === "string" ? von : undefined,
     bis: typeof bis === "string" ? bis : undefined,
     typ: typeof typ === "string" ? typ : undefined,
     zeitraum: typeof zeitraum === "string" ? zeitraum : undefined,
+    firma: typeof firma === "string" ? firma : undefined,
   };
 }
 
@@ -157,6 +164,7 @@ function exportQueryFromSearchParams(searchParams: URLSearchParams): DownloadExp
     bis: searchParams.get("bis") || undefined,
     typ: searchParams.get("typ") || undefined,
     zeitraum: searchParams.get("zeitraum") || undefined,
+    firma: searchParams.get("firma") || undefined,
   };
 }
 
@@ -3314,6 +3322,7 @@ export async function registerRoutes(
   ) => {
     try {
       const { von, bis, zeitraum } = query;
+      const firmaNr = firmaNrAusParam(query.firma);
 
       const heute = new Date();
       let datumVon: string;
@@ -3351,7 +3360,7 @@ export async function registerRoutes(
       const auftragIds = Array.from(new Set((rechnungen || []).map((r: any) => r.auftrag_id).filter(Boolean)));
       let auftraegeMap: Record<string, any> = {};
       if (auftragIds.length > 0) {
-        const auftraegeQuery = supabase.from("auftraege").select("id,nr,titel,kunde").in("id", auftragIds);
+        const auftraegeQuery = supabase.from("auftraege").select("id,nr,titel,kunde,firma_nr").in("id", auftragIds);
         const { data: auftraege } = await (tenantId
           ? auftraegeQuery.eq("tenant_id", tenantId)
           : auftraegeQuery
@@ -3362,8 +3371,16 @@ export async function registerRoutes(
       const exportSettingsRows = tenantId
         ? await supabase.from("einstellungen").select("schluessel,wert").eq("tenant_id", tenantId)
         : { data: [] as Array<{ schluessel: string; wert: string | null }> };
-      const sMap = einstellungenMap(exportSettingsRows.data || []);
-      const mwstSatz = mwstSatzAusSettings(sMap);
+      const sMapBasis = einstellungenMap(exportSettingsRows.data || []);
+      const mwstSatz = mwstSatzAusSettings(sMapBasis);
+      // Kopfzeile nennt die gewaehlte Firma. Bei unvollstaendigen Angaben der zweiten Firma
+      // wird NICHT auf die Daten der Hauptfirma zurueckgegriffen.
+      const firmaProfil = firmenProfilAnwenden(sMapBasis, firmaNr);
+      const sMap = firmaProfil.fehler
+        ? { ...sMapBasis, firmenname: sMapBasis.firma2_firmenname || "Zweite Firma", uid_nummer: sMapBasis.firma2_uid_nummer || "" }
+        : firmaProfil.sMap;
+      const rechnungenDerFirma = (rechnungen || []).filter((r: any) =>
+        Number(auftraegeMap[r.auftrag_id]?.firma_nr || 1) === firmaNr);
 
       // Banana Buchhaltung Format:
       // Datum (DD.MM.YYYY) ; BelegNr ; Beschreibung ; Konto ; Gegenkonto ; Betrag Netto CHF ; MwSt-Satz % ; MwSt-Betrag CHF ; Betrag Brutto CHF
@@ -3375,6 +3392,7 @@ export async function registerRoutes(
 
       // Header-Info (Kommentarzeilen für Banana)
       csvLines.push(`Buchhaltungsexport ${firmennameAusSettings(sMap)}`);
+      if (sMap.uid_nummer) csvLines.push(`UID/MWST-Nr.: ${csvText(sMap.uid_nummer)}`);
       csvLines.push(`Zeitraum: ${datumVon} bis ${datumBis}`);
       csvLines.push(`Exportiert am: ${new Date().toLocaleDateString("de-CH")}`);
       csvLines.push(``);
@@ -3393,7 +3411,7 @@ export async function registerRoutes(
       let totalNettoAusgang = 0;
       let totalMwstAusgang = 0;
       let totalBruttoAusgang = 0;
-      for (const r of (rechnungen || [])) {
+      for (const r of rechnungenDerFirma) {
         const netto  = Number(r.betrag) || 0;
         const brutto = Math.round(netto * (1 + mwstSatz / 100) * 100) / 100;
         const mwst   = Math.round((brutto - netto) * 100) / 100;
@@ -3430,6 +3448,7 @@ export async function registerRoutes(
       const eingangQuery = supabase
         .from("eingangsrechnungen")
         .select("*")
+        .eq("firma_nr", firmaNr)
         .gte("erstellt", datumVon)
         .lte("erstellt", datumBis + "T23:59:59")
         .order("erstellt", { ascending: true });
@@ -3477,7 +3496,7 @@ export async function registerRoutes(
       }
 
       const csvContent = csvLines.join("\r\n") + "\r\n";
-      const filename = `Banana-Export_${datumVon}_${datumBis}.csv`;
+      const filename = `Banana-Export_${datumVon}_${datumBis}${firmaNr === 2 ? "_Firma2" : ""}.csv`;
 
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", `${tenantId ? "attachment" : "inline"}; filename="${filename}"`);
@@ -5559,6 +5578,17 @@ export async function registerRoutes(
     } catch (e) { res.status(500).json({ message: asError(e) }); }
   });
 
+  // Firma eines Belegs (Eingangsrechnung, Spesen): gehoert er zu einem Auftrag, gilt die
+  // Rechnungsfirma des Auftrags. Sonst die gewaehlte Firma (nur 1 oder 2, Standard 1).
+  async function belegFirmaNr(identity: DashboardPreferenceIdentity, auftragId: unknown, gewaehlt: unknown): Promise<1 | 2> {
+    if (auftragId) {
+      const { data } = await identity.client.from("auftraege").select("firma_nr")
+        .eq("id", String(auftragId)).eq("tenant_id", identity.tenantId).maybeSingle();
+      if (data) return Number(data.firma_nr) === 2 ? 2 : 1;
+    }
+    return Number(gewaehlt) === 2 ? 2 : 1;
+  }
+
   app.post("/api/spesen", async (req, res) => {
     try {
       const identity = dashboardPreferenceIdentity(req);
@@ -5593,6 +5623,7 @@ export async function registerRoutes(
         mwst_satz: mwstSatz,
         waehrung: "CHF",
         auftrag_id: b.auftrag_id ? String(b.auftrag_id) : null,
+        firma_nr: await belegFirmaNr(identity, b.auftrag_id, b.firma_nr),
         ausbezahlt_am: null,
       };
       const { data, error } = await identity.client.from("spesen").insert(eintrag).select().single();
@@ -5721,6 +5752,7 @@ export async function registerRoutes(
         faellig_datum: faellig_datum || null,
         beschreibung: beschreibung || "",
         auftrag_id: auftrag_id || null,
+        firma_nr: await belegFirmaNr(identity, auftrag_id, req.body.firma_nr),
         status: "offen",
         tenant_id: identity.tenantId,
       };
@@ -9341,6 +9373,7 @@ export async function registerRoutes(
       const identity = dashboardPreferenceIdentity(req);
       if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
       const { jahr, quartal } = req.query as Record<string, string>;
+      const firmaNr = firmaNrAusParam((req.query as Record<string, unknown>).firma);
       const y = parseInt(jahr) || new Date().getFullYear();
       const q = parseInt(quartal) || Math.floor(new Date().getMonth() / 3) + 1;
 
@@ -9352,6 +9385,14 @@ export async function registerRoutes(
 
       const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
       const mwstSatz = mwstSatzAusSettings(sMap);
+      // Welche Firma wird abgerechnet? (eigene UID/MWST-Nr. je Firma, nie vermischen)
+      const firmaProfil = firmenProfilAnwenden(sMap, firmaNr);
+      const firmaInfo = {
+        nr: firmaNr,
+        name: firmaNr === 2 ? (sMap.firma2_firmenname || "Zweite Firma") : firmennameAusSettings(sMap),
+        uid: firmaNr === 2 ? (sMap.firma2_uid_nummer || "") : (sMap.uid_nummer || ""),
+        vollstaendig: !firmaProfil.fehler,
+      };
 
       // Ausgangsrechnungen — nur bezahlte (vereinnahmte Entgelte)
       const { data: ausgang } = await identity.client
@@ -9366,9 +9407,11 @@ export async function registerRoutes(
       const auftragIds = Array.from(new Set((ausgang || []).map((r: any) => r.auftrag_id).filter(Boolean)));
       let auftraegeMap: Record<string, any> = {};
       if (auftragIds.length > 0) {
-        const { data: auftraege } = await identity.client.from("auftraege").select("id,nr,kunde").eq("tenant_id", identity.tenantId).in("id", auftragIds);
+        const { data: auftraege } = await identity.client.from("auftraege").select("id,nr,kunde,firma_nr").eq("tenant_id", identity.tenantId).in("id", auftragIds);
         for (const a of (auftraege || [])) auftraegeMap[a.id] = a;
       }
+      const ausgangDerFirma = (ausgang || []).filter((r: any) =>
+        Number(auftraegeMap[r.auftrag_id]?.firma_nr || 1) === firmaNr);
 
       // Eingangsrechnungen — alle im Quartal (Vorsteuer nach Belegdatum)
       // Nur Spalten, die es wirklich gibt; stornierte Rechnungen zaehlen nicht.
@@ -9376,6 +9419,7 @@ export async function registerRoutes(
         .from("eingangsrechnungen")
         .select("id,betrag,datum,lieferant,status")
         .eq("tenant_id", identity.tenantId)
+        .eq("firma_nr", firmaNr)
         .neq("status", "storniert")
         .gte("datum", von)
         .lte("datum", bis)
@@ -9387,12 +9431,13 @@ export async function registerRoutes(
         .from("spesen")
         .select("id,datum,mitarbeiter,kategorie,betrag,mwst_satz")
         .eq("tenant_id", identity.tenantId)
+        .eq("firma_nr", firmaNr)
         .gte("datum", von)
         .lte("datum", bis)
         .order("datum");
       if (spesenFehler) throw spesenFehler;
 
-      const ausgangDetails = (ausgang || []).map((r: any) => {
+      const ausgangDetails = ausgangDerFirma.map((r: any) => {
         // rechnungen.betrag ist in der DB NETTO (Positionssumme exkl. MWST), genau wie im
         // Rechnungs-PDF, im Banana-Export und im FIBU-Export.
         const netto  = Math.round((Number(r.betrag) || 0) * 100) / 100;
@@ -9428,6 +9473,7 @@ export async function registerRoutes(
 
       res.json({
         jahr: y, quartal: q, von, bis, mwstSatz,
+        firma: firmaInfo,
         ausgang: {
           details: ausgangDetails,
           totalBrutto: Math.round(ausgangBrutto * 100) / 100,
@@ -9452,6 +9498,7 @@ export async function registerRoutes(
   ) => {
     try {
       const { von, bis, typ } = query;
+      const firmaNr = firmaNrAusParam(query.firma);
       let lines: string[] = [];
       const exportSettingsRows = tenantId
         ? await supabase.from("einstellungen").select("schluessel,wert").eq("tenant_id", tenantId)
@@ -9464,7 +9511,7 @@ export async function registerRoutes(
         // Spalte heisst "erstellt" (nicht "datum")
         let q = supabase
           .from("rechnungen")
-          .select("*, auftraege(kunde)")
+          .select("*, auftraege(kunde,firma_nr)")
           .order("erstellt");
         if (von) q = q.gte("erstellt", von);
         if (bis) q = q.lte("erstellt", /^\d{4}-\d{2}-\d{2}$/.test(String(bis)) ? `${bis}T23:59:59` : bis);
@@ -9477,7 +9524,7 @@ export async function registerRoutes(
         // rechnungen.betrag ist in der DB NETTO (Positionssumme exkl. MWST) —
         // dieselbe Umrechnung wie bei Rechnungsliste/PDF.
         lines.push("Typ;Nummer;Datum;Faellig;Empfaenger;Betrag_Netto_CHF;MWST_Satz_Prozent;MWST_Betrag_CHF;Betrag_Brutto_CHF;Bezahlt_am;Status");
-        for (const r of (rechnungen || [])) {
+        for (const r of (rechnungen || []).filter((x: any) => Number(x.auftraege?.firma_nr || 1) === firmaNr)) {
           const netto = Number(r.betrag) || 0;
           const brutto = Math.round(netto * (1 + mwstSatz / 100) * 100) / 100;
           const mwst = Math.round((brutto - netto) * 100) / 100;
@@ -9491,7 +9538,7 @@ export async function registerRoutes(
 
       if (!typ || typ === "eingangsrechnungen") {
         // Eingangsrechnungen — Spalte ebenfalls "erstellt" pruefen
-        const eingangsrechnungenQuery = supabase.from("eingangsrechnungen").select("*").order("erstellt");
+        const eingangsrechnungenQuery = supabase.from("eingangsrechnungen").select("*").eq("firma_nr", firmaNr).order("erstellt");
         const eirResult = await (tenantId
           ? eingangsrechnungenQuery.eq("tenant_id", tenantId)
           : eingangsrechnungenQuery
@@ -9516,7 +9563,7 @@ export async function registerRoutes(
       }
 
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
-      res.setHeader("Content-Disposition", "attachment; filename=\"fibu-export.csv\"");
+      res.setHeader("Content-Disposition", `attachment; filename="fibu-export${firmaNr === 2 ? "-firma2" : ""}.csv"`);
       res.send("\uFEFF" + lines.join("\r\n")); // BOM for Excel
     } catch (e) { res.status(500).json({ message: asError(e) }); }
   };
