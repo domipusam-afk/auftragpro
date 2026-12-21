@@ -92,9 +92,8 @@ function getMaschinenZuschlag(saetze: Stundensatz[], maschine: string | null | u
   return match ? Number(match.satz) : 0;
 }
 
-function getOrtFixSatz(saetze: Stundensatz[], ortRoh: string | null | undefined): number {
-  if (!ortRoh || ortRoh === "Werkstatt") return 0;
-  const ort = ortRoh === "Fremdmontage" ? "Montage" : ortRoh; // Kosten: Montage-Satz (Fremdmontage-Satz = Verkaufspreis)
+function getOrtFixSatz(saetze: Stundensatz[], ort: string | null | undefined): number {
+  if (!ort || ort === "Werkstatt") return 0;
   const match = saetze.find((s) => s.ort === ort && !s.maschinenpark);
   return match ? Number(match.satz) : 0;
 }
