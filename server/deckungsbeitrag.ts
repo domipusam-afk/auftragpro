@@ -36,7 +36,8 @@ function summiereNachAuftrag(rows: any[] | null, feld: string): Map<string, numb
  * machine-specific surcharge; all other locations use their location rate.
  */
 export function stundensatzFuer(saetze: any[], ort?: string | null, maschinenpark?: string | null): number {
-  const o = ort || "Montage";
+  // Fremdmontage: der eingetragene Satz ist der Verkaufspreis. Als Kosten gilt der Montage-Satz.
+  const o = ort === "Fremdmontage" ? "Montage" : (ort || "Montage");
   if (o !== "Werkstatt") {
     const match = saetze.find((satz: any) => satz.ort === o && !satz.maschinenpark);
     return match ? (Number(match.satz) || 0) : 0;

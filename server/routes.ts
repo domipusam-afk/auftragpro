@@ -1728,6 +1728,151 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Fremdmontage: Rechnung aus gestempelten Stunden ─────────────────────────
+  // Der Satz "Fremdmontage" in den Einstellungen ist der Verkaufspreis pro Stunde.
+  // Pro Mitarbeiter und Tag eine Zeile mit den Zeitfenstern (z.B. 07:00–12:00 Uhr / 13:00–17:00 Uhr).
+  const ZEIT_VERRECHNET_TEXT = "Diese Zeit ist bereits verrechnet. Lösche zuerst die Rechnung, dann kann sie geändert oder gelöscht werden.";
+  const zeitIstVerrechnet = async (zeitId: string, tenantId?: string): Promise<boolean> => {
+    let q = supabase.from("zeiteintraege").select("rechnung_id").eq("id", zeitId);
+    if (tenantId) q = q.eq("tenant_id", tenantId);
+    const { data } = await q.maybeSingle();
+    return !!data?.rechnung_id;
+  };
+
+  const rundeBetrag = (n: number) => Math.round(n * 100) / 100;
+  const hhmm = (z: unknown) => String(z ?? "").slice(0, 5);
+  const datumKurz = (iso: string) => {
+    const [y, m, d] = iso.split("-");
+    const wochentag = new Date(`${iso}T12:00:00Z`).toLocaleDateString("de-CH", { weekday: "short", timeZone: "UTC" });
+    return `${wochentag} ${d}.${m}.${y}`;
+  };
+
+  const baueFremdmontageZeilen = async (identity: DashboardPreferenceIdentity, auftragId: string) => {
+    const [{ data: saetze, error: satzFehler }, { data: zeiten, error: zeitFehler }] = await Promise.all([
+      identity.client.from("stundensaetze").select("ort,maschinenpark,satz").eq("tenant_id", identity.tenantId),
+      identity.client.from("zeiteintraege").select("id,mitarbeiter,datum,start_zeit,end_zeit,dauer_minuten")
+        .eq("tenant_id", identity.tenantId).eq("auftrag_id", auftragId).eq("ort", "Fremdmontage").is("rechnung_id", null)
+        .order("datum").order("start_zeit"),
+    ]);
+    if (satzFehler) throw satzFehler;
+    if (zeitFehler) throw zeitFehler;
+    const satz = Number((saetze || []).find((s: any) => s.ort === "Fremdmontage" && !s.maschinenpark)?.satz) || 0;
+
+    const laufend = (zeiten || []).filter((z: any) => !z.end_zeit).length;
+    const fertig = (zeiten || []).filter((z: any) => z.end_zeit && Number(z.dauer_minuten) > 0);
+    const gruppen = new Map<string, any[]>();
+    for (const z of fertig) {
+      const key = `${z.datum}|${z.mitarbeiter || ""}`;
+      gruppen.set(key, [...(gruppen.get(key) || []), z]);
+    }
+    const zeilen = Array.from(gruppen.entries()).map(([key, liste]) => {
+      const trenn = key.indexOf("|");
+      const datum = key.slice(0, trenn);
+      const mitarbeiter = key.slice(trenn + 1);
+      const minuten = liste.reduce((s, z) => s + (Number(z.dauer_minuten) || 0), 0);
+      const menge = rundeBetrag(minuten / 60);
+      const fenster = liste.map((z) => `${hhmm(z.start_zeit)}–${hhmm(z.end_zeit)} Uhr`).join(" / ");
+      const betrag = rundeBetrag(menge * satz);
+      return {
+        zeit_ids: liste.map((z) => z.id as string),
+        datum,
+        beschreibung: `Montagestunden ${datumKurz(datum)}${mitarbeiter ? ` – ${mitarbeiter}` : ""}\n${fenster}`,
+        menge, einheit: "Std.", einzelpreis: satz, betrag,
+      };
+    });
+    return { satz, zeilen, laufend };
+  };
+
+  app.get("/api/auftraege/:id/fremdmontage-rechnung", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      if (!(await auftragGehoertZuTenant(identity, req.params.id))) return res.status(404).json({ message: "Auftrag nicht gefunden." });
+      const { satz, zeilen, laufend } = await baueFremdmontageZeilen(identity, req.params.id);
+      res.json({
+        satz, laufend,
+        zeilen: zeilen.map(({ zeit_ids, ...z }) => z),
+        stunden: rundeBetrag(zeilen.reduce((s, z) => s + z.menge, 0)),
+        netto: rundeBetrag(zeilen.reduce((s, z) => s + z.betrag, 0)),
+      });
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  app.post("/api/auftraege/:id/rechnungen/fremdmontage", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const { id } = req.params;
+      const body = req.body || {};
+      const { data: auftrag, error: aErr } = await identity.client.from("auftraege")
+        .select("id, nr").eq("id", id).eq("tenant_id", identity.tenantId).maybeSingle();
+      if (aErr) throw aErr;
+      if (!auftrag) return res.status(404).json({ message: "Auftrag nicht gefunden." });
+
+      const { satz, zeilen } = await baueFremdmontageZeilen(identity, id);
+      if (zeilen.length === 0) return res.status(400).json({ message: "Es gibt keine unverrechneten Fremdmontage-Stunden für diesen Auftrag." });
+      if (satz <= 0) return res.status(400).json({ message: "Bitte zuerst den Stundensatz für Fremdmontage in den Einstellungen eintragen." });
+
+      // Zusatzpositionen (z.B. Verbrauchsmaterial) werden geprüft und angehängt.
+      const zusatz = Array.isArray(body.zusatzpositionen) ? body.zusatzpositionen : [];
+      const extras: any[] = [];
+      for (const p of zusatz) {
+        const beschreibung = String(p?.beschreibung ?? "").trim().slice(0, 500);
+        const menge = Number(p?.menge);
+        const einzelpreis = Number(p?.einzelpreis);
+        if (!beschreibung && !Number(menge) && !Number(einzelpreis)) continue; // leere Zeile ignorieren
+        if (!beschreibung) return res.status(400).json({ message: "Jede Zusatzposition braucht eine Beschreibung." });
+        if (!Number.isFinite(menge) || menge <= 0 || !Number.isFinite(einzelpreis)) {
+          return res.status(400).json({ message: "Zusatzposition: Menge und Preis müssen Zahlen sein (Menge grösser als 0)." });
+        }
+        extras.push({ beschreibung, menge, einheit: String(p?.einheit || "Stk.").trim().slice(0, 12) || "Stk.", einzelpreis, betrag: rundeBetrag(menge * einzelpreis) });
+      }
+      if (body.faellig_datum && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.faellig_datum))) {
+        return res.status(400).json({ message: "Das Fälligkeitsdatum muss ein gültiges Datum sein." });
+      }
+      let faellig = body.faellig_datum ? String(body.faellig_datum) : null;
+      if (!faellig) {
+        const d = new Date(); d.setDate(d.getDate() + 30);
+        faellig = d.toISOString().slice(0, 10);
+      }
+
+      const positionen = [...zeilen.map(({ zeit_ids, datum, ...z }) => z), ...extras]
+        .map((p, i) => ({ nr: i + 1, ...p, total: p.betrag }));
+      const betrag = rundeBetrag(positionen.reduce((s, p) => s + p.betrag, 0));
+
+      const { data: vorhandene, error: nrFehler } = await identity.client.from("rechnungen").select("nr")
+        .eq("auftrag_id", id).eq("tenant_id", identity.tenantId);
+      if (nrFehler) throw nrFehler;
+      const nr = naechsteRechnungsNr("R" + String(auftrag.nr || "").replace(/^A/, ""), vorhandene || []);
+
+      const row: any = {
+        id: uid(), auftrag_id: id, nr, betrag,
+        waehrung: "CHF",
+        positionen,
+        notiz: typeof body.notiz === "string" && body.notiz.trim() ? body.notiz.trim().slice(0, 1000) : null,
+        faellig_datum: faellig,
+        erstellt: new Date().toISOString(),
+        tenant_id: identity.tenantId,
+      };
+      const { data: rechnung, error } = await identity.client.from("rechnungen").insert(row).select().single();
+      if (error) throw error;
+
+      // Zeiten als verrechnet markieren. Nur noch freie Zeiten, damit nichts doppelt verrechnet wird.
+      const zeitIds = zeilen.flatMap((z) => z.zeit_ids);
+      const { data: markiert, error: markFehler } = await identity.client.from("zeiteintraege")
+        .update({ rechnung_id: rechnung.id }).in("id", zeitIds).is("rechnung_id", null).eq("tenant_id", identity.tenantId).select("id");
+      if (markFehler || (markiert || []).length !== zeitIds.length) {
+        // Zurueckrollen: Rechnung loeschen und markierte Zeiten wieder freigeben.
+        await identity.client.from("zeiteintraege").update({ rechnung_id: null }).eq("rechnung_id", rechnung.id).eq("tenant_id", identity.tenantId);
+        await identity.client.from("rechnungen").delete().eq("id", rechnung.id).eq("tenant_id", identity.tenantId);
+        if (markFehler) throw markFehler;
+        return res.status(409).json({ message: "Die Stunden wurden inzwischen verändert oder verrechnet. Bitte die Ansicht neu laden und nochmals versuchen." });
+      }
+      await syncRechnungsBetrag(id, identity);
+      res.json({ ok: true, rechnung });
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
   app.post("/api/auftraege/:id/rechnungen", async (req, res) => {
     try {
       const identity = dashboardPreferenceIdentity(req);
@@ -2987,6 +3132,8 @@ export async function registerRoutes(
         .eq("id", id)
         .eq("tenant_id", identity.tenantId);
       if (error) throw error;
+      // Verrechnete Fremdmontage-Stunden wieder freigeben, damit sie neu verrechnet werden koennen.
+      await identity.client.from("zeiteintraege").update({ rechnung_id: null }).eq("rechnung_id", id).eq("tenant_id", identity.tenantId);
       // Nummern wieder auffuellen: Wird z.B. R270005 geloescht, wird R270005_2 wieder zu R270005.
       // Nur neue (ab 1.1.2027) und noch nicht bezahlte Rechnungen werden umbenannt, alte und bezahlte bleiben unveraendert.
       if (existingR.auftrag_id && existingR.nr) {
@@ -3446,6 +3593,7 @@ export async function registerRoutes(
   app.delete("/api/auftraege/:id/zeit/:zid", async (req, res) => {
     try {
       const identity = dashboardPreferenceIdentity(req);
+      if (await zeitIstVerrechnet(req.params.zid, identity?.tenantId)) return res.status(409).json({ message: ZEIT_VERRECHNET_TEXT });
       let q = supabase.from("zeiteintraege").delete().eq("id", req.params.zid);
       if (identity?.tenantId) q = q.eq("tenant_id", identity.tenantId);
       const { error } = await q;
@@ -6651,7 +6799,8 @@ export async function registerRoutes(
         .select("*")
         .eq("tenant_id", identity.tenantId);
 
-      const getOrtSatz = (ort: string, maschine: string | null): number => {
+      const getOrtSatz = (ortRoh: string, maschine: string | null): number => {
+        const ort = ortRoh === "Fremdmontage" ? "Montage" : ortRoh; // Kosten: Montage-Satz
         const match = (saetze as any[]).find((s: any) => {
           if (ort === "Werkstatt") return s.ort === "Werkstatt" && s.maschinenpark === maschine;
           return s.ort === ort && !s.maschinenpark;
@@ -7708,6 +7857,7 @@ export async function registerRoutes(
     if (rowErr) return res.status(500).json({ error: rowErr.message });
     if (!row) return res.status(404).json({ message: "Zeile nicht gefunden." });
     if (row.quelle === "zeiterfassung" && row.zeiterfassung_id) {
+      if (await zeitIstVerrechnet(row.zeiterfassung_id, identity.tenantId)) return res.status(409).json({ message: ZEIT_VERRECHNET_TEXT });
       const { error } = await identity.client.from("zeiteintraege").delete()
         .eq("id", row.zeiterfassung_id).eq("tenant_id", identity.tenantId);
       if (error) return res.status(500).json({ error: error.message });
@@ -7728,6 +7878,7 @@ export async function registerRoutes(
       .select("id").eq("id", zeitId).eq("tenant_id", identity.tenantId).maybeSingle();
     if (rowErr) return res.status(500).json({ error: rowErr.message });
     if (!row) return res.status(404).json({ message: "Zeiteintrag nicht gefunden." });
+    if (await zeitIstVerrechnet(zeitId, identity.tenantId)) return res.status(409).json({ message: ZEIT_VERRECHNET_TEXT });
     const { error } = await identity.client.from("zeiteintraege").delete().eq("id", zeitId).eq("tenant_id", identity.tenantId);
     if (error) return res.status(500).json({ error: error.message });
     res.json({ success: true });

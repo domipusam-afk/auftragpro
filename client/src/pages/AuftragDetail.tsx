@@ -500,6 +500,153 @@ type RechnungsPositionForm = Omit<RechnungsPosition, "menge" | "einzelpreis"> & 
   einzelpreis: string | number;
 };
 
+type FremdmontageVorschau = {
+  satz: number;
+  laufend: number;
+  stunden: number;
+  netto: number;
+  zeilen: { beschreibung: string; menge: number; einheit: string; einzelpreis: number; betrag: number }[];
+};
+
+// Rechnung aus gestempelten Fremdmontage-Stunden: pro Mitarbeiter und Tag eine Zeile,
+// dazu optional Zusatzpositionen (z.B. Verbrauchsmaterial).
+function FremdmontageRechnung({ id }: { id: string }) {
+  const { toast } = useToast();
+  const [zusatz, setZusatz] = useState<{ beschreibung: string; menge: string; einzelpreis: string }[]>([]);
+  const [faellig, setFaellig] = useState("");
+
+  const { data } = useQuery<FremdmontageVorschau>({
+    queryKey: ["/api/auftraege", id, "fremdmontage-rechnung"],
+    queryFn: async () => {
+      const r = await apiRequest("GET", `/api/auftraege/${id}/fremdmontage-rechnung`);
+      return r.json();
+    },
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+
+  const erstellen = useMutation({
+    mutationFn: async () => {
+      const r = await apiRequest("POST", `/api/auftraege/${id}/rechnungen/fremdmontage`, {
+        zusatzpositionen: zusatz.map((z) => ({
+          beschreibung: z.beschreibung,
+          menge: parseZahl(z.menge) || 0,
+          einzelpreis: parseZahl(z.einzelpreis) || 0,
+        })),
+        faellig_datum: faellig || null,
+      });
+      return r.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/auftraege", id, "fremdmontage-rechnung"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/auftraege", id, "rechnungen"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/auftraege", id, "zeit"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/rechnungen"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/auftraege"] });
+      setZusatz([]);
+      setFaellig("");
+      toast({ title: "Rechnung erstellt", description: "Die Stunden sind jetzt verrechnet. Das PDF findest du unten in der Liste." });
+    },
+    onError: (e: Error) => toast({ title: "Fehler", description: e.message, variant: "destructive" }),
+  });
+
+  if (!data || (data.zeilen.length === 0 && data.laufend === 0)) return null;
+
+  const zusatzSumme = zusatz.reduce((s, z) => s + (parseZahl(z.menge) || 0) * (parseZahl(z.einzelpreis) || 0), 0);
+  const netto = data.netto + zusatzSumme;
+  const satzFehlt = data.satz <= 0;
+
+  return (
+    <Card className="p-4 border-[#6b4c2a]/40" data-testid="card-fremdmontage-rechnung">
+      <h3 className="font-semibold mb-1" style={{ fontFamily: "var(--font-display)" }}>
+        Rechnung aus Fremdmontage-Stunden
+      </h3>
+      <p className="text-xs text-muted-foreground mb-3">
+        Alle noch nicht verrechneten Stunden mit Ort Fremdmontage. Pro Tag und Mitarbeiter eine Zeile.
+      </p>
+
+      {satzFehlt && (
+        <p className="text-sm text-red-600 mb-3">
+          Der Stundensatz für Fremdmontage ist noch nicht eingetragen. Bitte zuerst in den Einstellungen eintragen.
+        </p>
+      )}
+      {data.laufend > 0 && (
+        <p className="text-sm text-amber-700 mb-3">
+          Es läuft noch eine Stempelung. Diese Zeit ist nicht in der Rechnung, bis der Mitarbeiter ausgestempelt hat.
+        </p>
+      )}
+
+      {data.zeilen.length > 0 && (
+        <div className="space-y-2">
+          {data.zeilen.map((z, i) => {
+            const [titel, ...rest] = z.beschreibung.split("\n");
+            return (
+              <div key={i} className="flex items-start justify-between gap-3 border rounded-lg p-2 text-sm bg-white dark:bg-card">
+                <div className="min-w-0">
+                  <div className="font-medium">{titel}</div>
+                  <div className="text-xs text-muted-foreground">{rest.join(" ")}</div>
+                </div>
+                <div className="text-right whitespace-nowrap">
+                  <div>{z.menge.toFixed(2)} {z.einheit} × {z.einzelpreis.toFixed(2)}</div>
+                  <div className="font-semibold">CHF {z.betrag.toFixed(2)}</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="mt-4 space-y-2">
+        <Label className="text-xs">Zusätzliche Positionen (z.B. Verbrauchsmaterial)</Label>
+        {zusatz.map((z, i) => (
+          <div key={i} className="grid grid-cols-12 gap-2 items-end">
+            <div className="col-span-12 md:col-span-6">
+              <Input placeholder="Beschreibung" value={z.beschreibung}
+                onChange={(e) => setZusatz((a) => a.map((x, j) => (j === i ? { ...x, beschreibung: e.target.value } : x)))} />
+            </div>
+            <div className="col-span-4 md:col-span-2">
+              <Input inputMode="decimal" placeholder="Menge" value={z.menge}
+                onChange={(e) => setZusatz((a) => a.map((x, j) => (j === i ? { ...x, menge: e.target.value } : x)))} />
+            </div>
+            <div className="col-span-5 md:col-span-3">
+              <Input inputMode="decimal" placeholder="Preis CHF" value={z.einzelpreis}
+                onChange={(e) => setZusatz((a) => a.map((x, j) => (j === i ? { ...x, einzelpreis: e.target.value } : x)))} />
+            </div>
+            <div className="col-span-3 md:col-span-1">
+              <Button size="sm" variant="ghost" className="h-9 w-9 p-0 text-red-500"
+                onClick={() => setZusatz((a) => a.filter((_, j) => j !== i))}>
+                <Trash className="w-3 h-3" />
+              </Button>
+            </div>
+          </div>
+        ))}
+        <Button type="button" size="sm" variant="outline"
+          onClick={() => setZusatz((a) => [...a, { beschreibung: "", menge: "1", einzelpreis: "" }])}>
+          <Plus className="h-3 w-3 mr-1" /> Position hinzufügen
+        </Button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4 items-end">
+        <div>
+          <Label className="text-xs">Fälligkeitsdatum (leer = in 30 Tagen)</Label>
+          <Input type="date" value={faellig} onChange={(e) => setFaellig(e.target.value)} />
+        </div>
+        <div className="text-right text-sm">
+          <div>{data.stunden.toFixed(2)} Std. · Total netto</div>
+          <div className="text-lg font-bold">CHF {netto.toFixed(2)}</div>
+          <div className="text-[10px] text-muted-foreground">MWST wird im PDF dazugerechnet</div>
+        </div>
+      </div>
+
+      <Button className="mt-4" disabled={satzFehlt || data.zeilen.length === 0 || erstellen.isPending}
+        onClick={() => erstellen.mutate()} data-testid="button-fremdmontage-rechnung">
+        Rechnung erstellen
+      </Button>
+    </Card>
+  );
+}
+
 function RechnungenTab({
   id,
   auftrag,
@@ -628,6 +775,7 @@ function RechnungenTab({
 
   return (
     <div className="space-y-6">
+      {preiseSichtbar && <FremdmontageRechnung id={id} />}
       {preiseSichtbar && <Card className="p-4">
         <h3 className="font-semibold mb-3" style={{ fontFamily: "var(--font-display)" }}>
           Neue Rechnung
@@ -1422,8 +1570,9 @@ interface MitarbeiterD { id: string; vorname: string; nachname: string; stundens
 
 // BUG-FIX v27: Satz kommt NUR aus stundensaetze-Tabelle (Einstellungen), NICHT aus Mitarbeiterakte
 // Gibt den fixen Stundensatz für Ort/Maschine aus den Einstellungen zurück
-function getOrtSatz(saetze: StundensatzD[], ort: string | null | undefined, maschine: string | null | undefined): number {
-  if (!ort) return 0;
+function getOrtSatz(saetze: StundensatzD[], ortRoh: string | null | undefined, maschine: string | null | undefined): number {
+  if (!ortRoh) return 0;
+  const ort = ortRoh === "Fremdmontage" ? "Montage" : ortRoh; // Kosten: Montage-Satz (Fremdmontage-Satz = Verkaufspreis)
   const match = saetze.find((s) => {
     if (ort === "Werkstatt") {
       return s.ort === "Werkstatt" && s.maschinenpark === maschine;
