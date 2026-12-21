@@ -91,6 +91,7 @@ import { downloadWithAuth } from "@/lib/downloadFile";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useAuth } from "@/lib/auth";
+import ZeitTageListe from "@/components/ZeitTageListe";
 
 const openPdfInTab = (url: string, filename = "dokument.pdf") => {
   triggerPdfDownload(url, filename);
@@ -1643,6 +1644,7 @@ function ZeiterfassungTab({
     queryFn: () => apiRequest("GET", `/api/auftraege/${id}/zeit`).then(r => r.json()),
   });
 
+  const { toast: toastZ } = useToast();
   const delMutation = useMutation({
     mutationFn: (zid: string) => apiRequest("DELETE", `/api/auftraege/${id}/zeit/${zid}`),
     onSuccess: () => {
@@ -1650,6 +1652,7 @@ function ZeiterfassungTab({
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
     },
+    onError: (err: any) => toastZ({ title: "Nicht gelöscht", description: String(err?.message || "").replace(/^\d{3}:\s*/, "") || "Unbekannter Fehler", variant: "destructive" }),
   });
 
   // Gesamtstunden berechnen
@@ -1855,41 +1858,7 @@ function ZeiterfassungTab({
       ) : eintraege.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-6">Noch keine Zeiteinträge.</p>
       ) : (
-        <div className="space-y-2">
-          {eintraege.map(e => (
-            <Card key={e.id} className="p-3 flex items-start justify-between gap-2">
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-medium">{e.mitarbeiter}</span>
-                  <span className="text-xs text-muted-foreground">{e.datum}</span>
-                  <span className="text-xs bg-muted px-2 py-0.5 rounded">
-                    {e.start_zeit} – {e.end_zeit}
-                  </span>
-                  {e.dauer_minuten > 0 && (
-                    <span className="text-xs font-semibold text-[#e8620a]">
-                      {Math.floor(e.dauer_minuten / 60)}h {e.dauer_minuten % 60}min
-                    </span>
-                  )}
-                  {(e as any).ort && (
-                    <span className="text-xs bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 px-2 py-0.5 rounded border border-blue-200 dark:border-blue-800">
-                      <MapPin className="h-3 w-3 inline mr-0.5" />{ortLabelD((e as any).ort, (e as any).maschinenpark)}
-                    </span>
-                  )}
-                </div>
-                {e.beschreibung && (
-                  <p className="text-xs text-muted-foreground mt-1 truncate">{e.beschreibung}</p>
-                )}
-              </div>
-              <Button
-                variant="ghost" size="icon"
-                className="h-7 w-7 text-muted-foreground hover:text-destructive shrink-0"
-                onClick={() => delMutation.mutate(e.id)}
-              >
-                <Trash className="w-3.5 h-3.5" />
-              </Button>
-            </Card>
-          ))}
-        </div>
+        <ZeitTageListe eintraege={eintraege as any[]} ortLabel={ortLabelD} onDelete={(zid) => delMutation.mutate(zid)} />
       )}
     </div>
   );

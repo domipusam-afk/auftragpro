@@ -23,6 +23,7 @@ import { LEISTUNGSARTEN, leistungsartLabel, ABWESENHEIT_ARTEN, abwesenheitLabel,
 import type { Auftrag } from "@shared/schema";
 import { STATUS_LABEL } from "@shared/schema";
 import { STATUS_BADGE } from "@/lib/format";
+import ZeitTageListe from "@/components/ZeitTageListe";
 
 const OPEN_STATUSES = ["anfrage", "angebot", "bestaetigt", "in_arbeit", "qualitaet", "rechnung"];
 
@@ -539,48 +540,78 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
   const [selectedMaId, setSelectedMaId] = useState<string>("");
   const [beschreibung, setBeschreibung] = useState("");
   const [datum, setDatum] = useState(heuteCH());
-  const [startZeit, setStartZeit] = useState("");
-  const [endZeit, setEndZeit] = useState("");
+  // Ein Tag kann mehrere Zeitblöcke haben (z.B. Vormittag, Nachmittag, Abend)
+  const [bloecke, setBloecke] = useState<{ start: string; end: string }[]>([{ start: "", end: "" }]);
   const [ort, setOrt] = useState<string>("");
   const [maschine, setMaschine] = useState<string>("");
   const [leistungsart, setLeistungsart] = useState<string>("100");
 
-  let dauerVorschau = "";
-  if (startZeit && endZeit) {
-    const [sh, sm] = startZeit.split(":").map(Number);
-    const [eh, em] = endZeit.split(":").map(Number);
-    const min = eh * 60 + em - (sh * 60 + sm);
-    if (min > 0) dauerVorschau = formatDauer(min);
-  }
+  const zuMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+  const blockMin = (b: { start: string; end: string }) => (b.start && b.end ? zuMin(b.end) - zuMin(b.start) : 0);
+  const setBlock = (i: number, feld: "start" | "end", wert: string) =>
+    setBloecke((alt) => alt.map((b, j) => (j === i ? { ...b, [feld]: wert } : b)));
+  const blockFehler = (() => {
+    for (let i = 0; i < bloecke.length; i++) {
+      const b = bloecke[i];
+      const nr = bloecke.length > 1 ? `Block ${i + 1}: ` : "";
+      if (!b.start) return `${nr}Bitte Startzeit eingeben`;
+      if (!b.end) return `${nr}Bitte Endzeit eingeben`;
+      if (blockMin(b) <= 0) return `${nr}Die Endzeit muss nach der Startzeit liegen`;
+    }
+    const sortiert = [...bloecke].sort((a, b) => zuMin(a.start) - zuMin(b.start));
+    for (let i = 1; i < sortiert.length; i++) {
+      if (zuMin(sortiert[i].start) < zuMin(sortiert[i - 1].end)) return "Zwei Blöcke überschneiden sich";
+    }
+    return "";
+  })();
+  const gesamtMin = bloecke.reduce((s, b) => s + Math.max(0, blockMin(b)), 0);
+  const dauerVorschau = !blockFehler && gesamtMin > 0 ? formatDauer(gesamtMin) : "";
 
   const selectedMa = mitarbeiter.find((m) => m.id === selectedMaId);
   const maName = selectedMa ? `${selectedMa.vorname} ${selectedMa.nachname}` : "";
 
   const addMutation = useMutation({
-    mutationFn: () => {
-      const payload = {
-        mitarbeiter: maName,
-        beschreibung,
-        datum,
-        start_zeit: startZeit,
-        end_zeit: endZeit,
-        ort: ort || null,
-        maschinenpark: (ort === "Werkstatt" && maschine) ? maschine : null,
-        leistungsart,
-      };
-      if (selectedAuftragId && selectedAuftragId !== "none") {
-        return apiRequest("POST", `/api/auftraege/${selectedAuftragId}/zeit`, payload);
+    mutationFn: async () => {
+      // Blöcke nacheinander speichern. Bei einem Fehler bleiben nur die nicht gespeicherten Blöcke im Formular,
+      // damit nichts doppelt gebucht wird.
+      const reihenfolge = [...bloecke].sort((a, b) => zuMin(a.start) - zuMin(b.start));
+      let gespeichert = 0;
+      for (const b of reihenfolge) {
+        const payload = {
+          mitarbeiter: maName,
+          beschreibung,
+          datum,
+          start_zeit: b.start,
+          end_zeit: b.end,
+          ort: ort || null,
+          maschinenpark: (ort === "Werkstatt" && maschine) ? maschine : null,
+          leistungsart,
+        };
+        try {
+          if (selectedAuftragId && selectedAuftragId !== "none") {
+            await apiRequest("POST", `/api/auftraege/${selectedAuftragId}/zeit`, payload);
+          } else {
+            await apiRequest("POST", "/api/zeiteintraege", payload);
+          }
+          gespeichert++;
+        } catch (err: any) {
+          setBloecke(reihenfolge.slice(gespeichert));
+          const vorher = gespeichert > 0 ? `${gespeichert} Block/Blöcke sind gespeichert, der Rest nicht. ` : "";
+          throw new Error(vorher + fehlerText(err));
+        }
       }
-      return apiRequest("POST", "/api/zeiteintraege", payload);
+      return gespeichert;
     },
-    onSuccess: () => {
+    onSuccess: (anzahl: number) => {
+      setBloecke([{ start: "", end: "" }]); setBeschreibung(""); setOrt(""); setMaschine(""); setLeistungsart("100");
+      toast({ title: "Zeit gespeichert ✓", description: `${maName} · ${datum} · ${anzahl} Block/Blöcke, zusammen ${dauerVorschau}. Siehe Liste unten.` });
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/auftraege", selectedAuftragId, "zeit"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
-      setStartZeit(""); setEndZeit(""); setBeschreibung(""); setOrt(""); setMaschine(""); setLeistungsart("100");
-      toast({ title: "Zeit gespeichert ✓", description: `${maName} · ${datum} · ${startZeit}–${endZeit} (${dauerVorschau}). Siehe Liste unten.` });
     },
-    onError: (err: any) => toast({ title: "Nicht gespeichert", description: fehlerText(err), variant: "destructive" }),
+    onError: (err: any) => toast({ title: "Nicht vollständig gespeichert", description: fehlerText(err), variant: "destructive" }),
   });
 
   const { data: eintraege = [] } = useQuery<Zeiteintrag[]>({
@@ -598,6 +629,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
     },
+    onError: (err: any) => toast({ title: "Nicht gelöscht", description: fehlerText(err), variant: "destructive" }),
   });
 
   // Zuletzt erfasste Zeiten (alle Mitarbeiter, neueste zuerst) – damit man sofort sieht, wohin die Buchung ging
@@ -605,10 +637,11 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
     queryKey: ["/api/zeiteintraege"],
     queryFn: () => apiRequest("GET", "/api/zeiteintraege").then((r) => r.json()),
   });
-  const letzte = [...alleEintraege]
-    .filter((e) => e.end_zeit)
-    .sort((a, b) => (b.datum + (b.start_zeit || "")).localeCompare(a.datum + (a.start_zeit || "")))
-    .slice(0, 8);
+  const letzte = alleEintraege.filter((e) => e.end_zeit);
+  const auftragLabel = (id?: string | null) => {
+    const a = id ? auftraege.find((x) => x.id === id) : null;
+    return a ? `${a.nr} ${a.titel}` : "";
+  };
   const delLetzte = useMutation({
     mutationFn: (zid: string) => apiRequest("DELETE", `/api/auftraege/x/zeit/${zid}`),
     onSuccess: () => {
@@ -616,10 +649,11 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
       queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
       queryClient.invalidateQueries({ queryKey: ["/api/auftraege", selectedAuftragId, "zeit"] });
     },
+    onError: (err: any) => toast({ title: "Nicht gelöscht", description: fehlerText(err), variant: "destructive" }),
   });
 
   const totalMin = eintraege.reduce((s, e) => s + (e.dauer_minuten || 0), 0);
-  const canSave = !!selectedMaId && !!startZeit && !!endZeit && !!dauerVorschau && !!ort && (ort !== "Werkstatt" || !!maschine);
+  const canSave = !!selectedMaId && !blockFehler && !!dauerVorschau && !!ort && (ort !== "Werkstatt" || !!maschine);
 
   return (
     <div className="space-y-4">
@@ -679,21 +713,44 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
           </div>
         </div>
 
-        {/* Start / Ende / Dauer */}
-        <div className="grid grid-cols-3 gap-3">
-          <div>
-            <Label className="text-xs">Start</Label>
-            <Input type="time" value={startZeit} onChange={(e) => setStartZeit(e.target.value)} className="mt-1" />
-          </div>
-          <div>
-            <Label className="text-xs">Ende</Label>
-            <Input type="time" value={endZeit} onChange={(e) => setEndZeit(e.target.value)} className="mt-1" />
-          </div>
-          <div>
-            <Label className="text-xs">Dauer</Label>
-            <div className="h-10 flex items-center px-3 rounded-md border bg-muted text-sm font-semibold mt-1">
-              {dauerVorschau || "—"}
-            </div>
+        {/* Zeitblöcke: mehrere Blöcke pro Tag möglich */}
+        <div className="space-y-2">
+          <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Zeiten dieses Tages</Label>
+          {bloecke.map((b, i) => {
+            const m = blockMin(b);
+            return (
+              <div key={i} className="grid grid-cols-[1fr_1fr_auto_auto] gap-2 items-end">
+                <div>
+                  <Label className="text-xs">{bloecke.length > 1 ? `Start (Block ${i + 1})` : "Start"}</Label>
+                  <Input type="time" value={b.start} onChange={(e) => setBlock(i, "start", e.target.value)} className="mt-1" />
+                </div>
+                <div>
+                  <Label className="text-xs">Ende</Label>
+                  <Input type="time" value={b.end} onChange={(e) => setBlock(i, "end", e.target.value)} className="mt-1" />
+                </div>
+                <div className="h-10 flex items-center px-3 rounded-md border bg-muted text-sm font-semibold min-w-[84px] justify-center">
+                  {m > 0 ? formatDauer(m) : "—"}
+                </div>
+                {bloecke.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setBloecke((alt) => alt.filter((_, j) => j !== i))}
+                    className="h-10 w-8 flex items-center justify-center text-muted-foreground hover:text-destructive"
+                    title="Block entfernen"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                ) : <span className="w-8" />}
+              </div>
+            );
+          })}
+          <div className="flex items-center justify-between gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setBloecke((alt) => [...alt, { start: "", end: "" }])}>
+              <Plus className="w-4 h-4 mr-1" />Weiterer Block (z.B. Nachmittag)
+            </Button>
+            {bloecke.length > 1 && dauerVorschau && (
+              <span className="text-sm font-bold" style={{ color: "hsl(var(--primary))" }}>Total {dauerVorschau}</span>
+            )}
           </div>
         </div>
 
@@ -703,14 +760,12 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
           className="w-full text-white"
           style={{ background: "hsl(var(--primary))" }}
         >
-          <Plus className="w-4 h-4 mr-2" />Zeit speichern
+          <Plus className="w-4 h-4 mr-2" />{bloecke.length > 1 ? `${bloecke.length} Zeitblöcke speichern` : "Zeit speichern"}
         </Button>
         {!canSave && (
           <p className="text-xs text-amber-600 text-center">
             {!selectedMaId ? "⚠ Bitte Mitarbeiter wählen"
-              : !startZeit ? "⚠ Bitte Startzeit eingeben"
-              : !endZeit ? "⚠ Bitte Endzeit eingeben"
-              : !dauerVorschau ? "⚠ Die Endzeit muss nach der Startzeit liegen"
+              : blockFehler ? `⚠ ${blockFehler}`
               : !ort ? "⚠ Bitte Ort wählen"
               : "⚠ Bitte Maschinenpark wählen"}
           </p>
@@ -723,32 +778,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
         {letzte.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-4">Noch keine Zeiteinträge.</p>
         ) : (
-          <div className="space-y-2">
-            {letzte.map((e) => (
-              <div key={e.id} className="flex items-center justify-between gap-3 rounded-lg border bg-card p-3">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold">{e.mitarbeiter || "—"}</span>
-                    <span className="text-xs text-muted-foreground">{e.datum}</span>
-                    <span className="text-xs bg-muted px-2 py-0.5 rounded">{(e.start_zeit || "").slice(0, 5)} – {(e.end_zeit || "").slice(0, 5)}</span>
-                    {e.dauer_minuten > 0 && (
-                      <span className="text-xs font-bold px-2 py-0.5 rounded" style={{ color: "hsl(var(--primary))", background: "hsl(var(--primary) / 0.1)" }}>
-                        {formatDauer(e.dauer_minuten)}
-                      </span>
-                    )}
-                    {e.ort && <span className="text-xs text-muted-foreground">{ortLabel(e.ort, e.maschinenpark)}</span>}
-                    {e.leistungsart && e.leistungsart !== "100" && <span className="text-xs text-muted-foreground">{leistungsartLabel(e.leistungsart)}</span>}
-                  </div>
-                  {e.beschreibung && e.beschreibung !== "Tagesarbeitszeit" && (
-                    <p className="text-xs text-muted-foreground mt-1 truncate">{e.beschreibung}</p>
-                  )}
-                </div>
-                <button onClick={() => delLetzte.mutate(e.id)} className="text-muted-foreground hover:text-destructive shrink-0" title="Eintrag löschen">
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
-          </div>
+          <ZeitTageListe eintraege={letzte} ortLabel={ortLabel} onDelete={(id) => delLetzte.mutate(id)} auftragLabel={auftragLabel} maxTage={6} />
         )}
       </Card>
 
@@ -766,35 +796,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
           {eintraege.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-6">Noch keine Zeiteinträge.</p>
           ) : (
-            <div className="space-y-2">
-              {eintraege.map((e) => (
-                <div key={e.id} className="flex items-center justify-between gap-3 rounded-lg border bg-card p-3">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold">{e.mitarbeiter || "—"}</span>
-                      <span className="text-xs text-muted-foreground">{e.datum}</span>
-                      <span className="text-xs bg-muted px-2 py-0.5 rounded">{e.start_zeit} – {e.end_zeit || "läuft"}</span>
-                      {e.dauer_minuten > 0 && (
-                        <span className="text-xs font-bold px-2 py-0.5 rounded" style={{ color: "hsl(var(--primary))", background: "hsl(var(--primary) / 0.1)" }}>
-                          {formatDauer(e.dauer_minuten)}
-                        </span>
-                      )}
-                      {e.ort && (
-                        <span className="text-xs bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 px-2 py-0.5 rounded border border-blue-200 dark:border-blue-800">
-                          <MapPin className="h-3 w-3 inline mr-0.5" />{ortLabel(e.ort, e.maschinenpark)}
-                        </span>
-                      )}
-                    </div>
-                    {e.beschreibung && e.beschreibung !== "Tagesarbeitszeit" && (
-                      <p className="text-xs text-muted-foreground mt-1 truncate">{e.beschreibung}</p>
-                    )}
-                  </div>
-                  <button onClick={() => delMutation.mutate(e.id)} className="text-muted-foreground hover:text-destructive shrink-0">
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
+            <ZeitTageListe eintraege={eintraege} ortLabel={ortLabel} onDelete={(id) => delMutation.mutate(id)} />
           )}
         </Card>
       )}

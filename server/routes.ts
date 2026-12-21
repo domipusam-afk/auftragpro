@@ -3565,6 +3565,22 @@ export async function registerRoutes(
     if (zeitSekunden(b.end_zeit) <= zeitSekunden(b.start_zeit)) return "Die Endzeit muss nach der Startzeit liegen.";
     return null;
   };
+  // Verhindert doppelte Buchungen: gleiche Person, gleicher Tag, sich ueberschneidende Zeit. Gibt eine Meldung oder null zurueck.
+  const pruefeZeitUeberschneidung = async (b: any, tenantId?: string | null): Promise<string | null> => {
+    let q = supabase.from("zeiteintraege").select("start_zeit,end_zeit").eq("mitarbeiter", String(b.mitarbeiter).trim()).eq("datum", b.datum);
+    if (tenantId) q = q.eq("tenant_id", tenantId);
+    const { data, error } = await q;
+    if (error) throw error;
+    const s0 = zeitSekunden(b.start_zeit), e0 = zeitSekunden(b.end_zeit);
+    for (const z of data || []) {
+      if (!z.end_zeit) continue;
+      const s1 = zeitSekunden(z.start_zeit), e1 = zeitSekunden(z.end_zeit);
+      if (s0 < e1 && s1 < e0) {
+        return `Diese Zeit überschneidet sich mit einem bestehenden Eintrag (${String(z.start_zeit).slice(0, 5)}–${String(z.end_zeit).slice(0, 5)}). Bitte die Zeiten prüfen.`;
+      }
+    }
+    return null;
+  };
 
   // ─── Zeiterfassung ────────────────────────────────────────────────────────
   app.get("/api/auftraege/:id/zeit", async (req, res) => {
@@ -3588,6 +3604,8 @@ export async function registerRoutes(
       const { mitarbeiter, beschreibung, datum, start_zeit, end_zeit, ort, maschinenpark, leistungsart } = req.body;
       const fehler = pruefeManuelleZeit(req.body);
       if (fehler) return res.status(400).json({ message: fehler });
+      const ueberschneidung = await pruefeZeitUeberschneidung(req.body, dashboardPreferenceIdentity(req)?.tenantId);
+      if (ueberschneidung) return res.status(409).json({ message: ueberschneidung });
       const dauer_minuten = Math.max(0, Math.round((zeitSekunden(end_zeit) - zeitSekunden(start_zeit)) / 60));
       const eintrag = {
         id: uid(),
@@ -4227,6 +4245,8 @@ export async function registerRoutes(
       const { mitarbeiter, beschreibung, datum, start_zeit, end_zeit, auftrag_id, ort, maschinenpark, leistungsart } = req.body;
       const fehler = pruefeManuelleZeit(req.body);
       if (fehler) return res.status(400).json({ message: fehler });
+      const ueberschneidung = await pruefeZeitUeberschneidung(req.body, dashboardPreferenceIdentity(req)?.tenantId);
+      if (ueberschneidung) return res.status(409).json({ message: ueberschneidung });
       const dauer_minuten = Math.max(0, Math.round((zeitSekunden(end_zeit) - zeitSekunden(start_zeit)) / 60));
       const eintrag = {
         id: uid(),
