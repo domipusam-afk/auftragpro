@@ -52,7 +52,6 @@ export const PERMISSIONS_CATALOG = [
   { key: "ressourcen_mitarbeiterakte", scope: "unterpunkt", module: "ressourcen", name: "Mitarbeiterakte", description: "Mitarbeiter verwalten", adminOnly: false },
   { key: "ressourcen_planung_termine", scope: "unterpunkt", module: "ressourcen", name: "Planung & Termine", description: "Termine planen", adminOnly: false },
   { key: "ressourcen_kalender", scope: "unterpunkt", module: "ressourcen", name: "Kalender", description: "Kalender anzeigen", adminOnly: false },
-  { key: "ressourcen_plantafel", scope: "unterpunkt", module: "ressourcen", name: "Plantafel", description: "Einsatzplanung auf der Plantafel", adminOnly: false },
   { key: "ressourcen_ferienplanung", scope: "unterpunkt", module: "ressourcen", name: "Ferienplanung", description: "Ferien und Abwesenheiten planen", adminOnly: false },
   { key: "ressourcen_stundenauswertung", scope: "unterpunkt", module: "ressourcen", name: "Stundenauswertung", description: "Arbeitsstunden auswerten", adminOnly: false },
   { key: "ressourcen_lohnabrechnung", scope: "unterpunkt", module: "ressourcen", name: "Lohnabrechnung", description: "Lohnabrechnungen verwalten", adminOnly: false },

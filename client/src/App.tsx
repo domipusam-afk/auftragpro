@@ -31,7 +31,6 @@ import Eingangsrechnungen from "@/pages/Eingangsrechnungen";
 import Mitarbeiterakte from "@/pages/Mitarbeiterakte";
 import Termine from "@/pages/Termine";
 import Kalender from "@/pages/Kalender";
-import Plantafel from "@/pages/Plantafel";
 import Fotodokumentation from "@/pages/Fotodokumentation";
 import Formulare from "@/pages/Formulare";
 import ChatHistorie from "@/pages/ChatHistorie";
@@ -92,7 +91,6 @@ function AppRouter() {
       <Route path="/mitarbeiter">{() => <Geschuetzt modul="ressourcen_mitarbeiterakte" label="Mitarbeiterakte"><Mitarbeiterakte /></Geschuetzt>}</Route>
       <Route path="/termine">{() => <Geschuetzt modul="ressourcen_planung_termine" label="Planung & Termine"><Termine /></Geschuetzt>}</Route>
       <Route path="/kalender">{() => <Geschuetzt modul="ressourcen_kalender" label="Kalender"><Kalender /></Geschuetzt>}</Route>
-      <Route path="/plantafel">{() => <Geschuetzt modul="ressourcen_plantafel" label="Plantafel"><Plantafel /></Geschuetzt>}</Route>
       <Route path="/aufgaben">{() => <Geschuetzt modul="ressourcen_aufgaben" label="Aufgaben"><Aufgaben /></Geschuetzt>}</Route>
       <Route path="/fotodokumentation">{() => <Geschuetzt modul="dokumente_fotodokumentation" label="Bild-/Fotodoku"><Fotodokumentation /></Geschuetzt>}</Route>
       <Route path="/formulare">{() => <Geschuetzt modul="dokumente_formulare" label="Formulare & Unterschriften"><Formulare /></Geschuetzt>}</Route>

@@ -5089,32 +5089,6 @@ export async function registerRoutes(
     } catch (e) { res.status(500).json({ message: asError(e) }); }
   });
 
-  // ─── Plantafel ───────────────────────────────────────────────────────────────
-  app.get("/api/plantafel", async (_req, res) => {
-    try {
-      const { data, error } = await supabase.from("plantafel").select("*").order("datum_von", { ascending: true });
-      if (error) throw error;
-      res.json(data || []);
-    } catch (e) { res.status(500).json({ message: asError(e) }); }
-  });
-
-  app.post("/api/plantafel", async (req, res) => {
-    try {
-      const p = { id: uid(), ...req.body };
-      const { data, error } = await supabase.from("plantafel").insert(p).select().single();
-      if (error) throw error;
-      res.json(data);
-    } catch (e) { res.status(500).json({ message: asError(e) }); }
-  });
-
-  app.delete("/api/plantafel/:id", async (req, res) => {
-    try {
-      const { error } = await supabase.from("plantafel").delete().eq("id", req.params.id);
-      if (error) throw error;
-      res.json({ ok: true });
-    } catch (e) { res.status(500).json({ message: asError(e) }); }
-  });
-
   // ─── Mahnwesen ───────────────────────────────────────────────────────────────
   app.get("/api/mahnungen", async (req, res) => {
     try {

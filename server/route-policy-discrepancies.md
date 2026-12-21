@@ -90,9 +90,6 @@ Der statische Abgleich von `server/routes.ts` hat keine aktive Registrierung von
 - `server/routes.ts:3267` — `POST /api/aufgaben`: Ziel **Berechtigung(en)**, Ist **unguarded**.
 - `server/routes.ts:3294` — `PATCH /api/aufgaben/:id`: Ziel **Berechtigung(en)**, Ist **unguarded**.
 - `server/routes.ts:3337` — `DELETE /api/aufgaben/:id`: Ziel **Berechtigung(en)**, Ist **unguarded**.
-- `server/routes.ts:3346` — `GET /api/plantafel`: Ziel **Berechtigung(en)**, Ist **unguarded**.
-- `server/routes.ts:3354` — `POST /api/plantafel`: Ziel **Berechtigung(en)**, Ist **unguarded**.
-- `server/routes.ts:3363` — `DELETE /api/plantafel/:id`: Ziel **Berechtigung(en)**, Ist **unguarded**.
 - `server/routes.ts:3372` — `GET /api/mahnungen`: Ziel **Berechtigung(en)**, Ist **unguarded**.
 - `server/routes.ts:3389` — `POST /api/mahnungen`: Ziel **Berechtigung(en)**, Ist **unguarded**.
 - `server/routes.ts:3420` — `PATCH /api/mahnungen/:id`: Ziel **Berechtigung(en)**, Ist **unguarded**.
