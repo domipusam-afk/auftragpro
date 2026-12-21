@@ -3695,10 +3695,10 @@ export async function registerRoutes(
         const nr = String(k.nr || "");
         // Neues Format K260001
         const m1 = nr.match(/^K(\d{2})(\d{4})$/);
-        if (m1) return Math.max(mx, parseInt(m1[2], 10));
+        if (m1 && m1[1] === yy) return Math.max(mx, parseInt(m1[2], 10));
         // Altes Format K-2026-0001
-        const m2 = nr.match(/K-\d{4}-(\d+)/);
-        if (m2) return Math.max(mx, parseInt(m2[1], 10));
+        const m2 = nr.match(/K-(\d{4})-(\d+)/);
+        if (m2 && m2[1].slice(-2) === yy) return Math.max(mx, parseInt(m2[2], 10));
         return mx;
       }, 0);
       const nr = `K${yy}${String(maxNr + 1).padStart(4, "0")}`;
@@ -3741,9 +3741,9 @@ export async function registerRoutes(
       const maxNr = (allNr || []).reduce((mx: number, k: any) => {
         const nr = String(k.nr || "");
         const m1 = nr.match(/^K(\d{2})(\d{4})$/);
-        if (m1) return Math.max(mx, parseInt(m1[2], 10));
-        const m2 = nr.match(/K-\d{4}-(\d+)/);
-        if (m2) return Math.max(mx, parseInt(m2[1], 10));
+        if (m1 && m1[1] === yy) return Math.max(mx, parseInt(m1[2], 10));
+        const m2 = nr.match(/K-(\d{4})-(\d+)/);
+        if (m2 && m2[1].slice(-2) === yy) return Math.max(mx, parseInt(m2[2], 10));
         return mx;
       }, 0);
       const nr = `K${yy}${String(maxNr + 1).padStart(4, "0")}`;
@@ -4697,9 +4697,9 @@ export async function registerRoutes(
       const maxNr2 = (allNr2 || []).reduce((mx: number, k: any) => {
         const nr2 = String(k.nr || "");
         const m1 = nr2.match(/^K(\d{2})(\d{4})$/);
-        if (m1) return Math.max(mx, parseInt(m1[2], 10));
-        const m2 = nr2.match(/K-\d{4}-(\d+)/);
-        if (m2) return Math.max(mx, parseInt(m2[1], 10));
+        if (m1 && m1[1] === yy2) return Math.max(mx, parseInt(m1[2], 10));
+        const m2 = nr2.match(/K-(\d{4})-(\d+)/);
+        if (m2 && m2[1].slice(-2) === yy2) return Math.max(mx, parseInt(m2[2], 10));
         return mx;
       }, 0);
       const autoNr = `K${yy2}${String(maxNr2 + 1).padStart(4, "0")}`;
@@ -5449,9 +5449,11 @@ export async function registerRoutes(
       const maxSeq = (allRows || []).reduce((max: number, r: any) => {
         const nr = String(r.nr || "");
         // Support both old format (26001) and new (O260001)
-        const matchNew = nr.match(/^O\d{2}(\d{4})$/);
-        const matchOld = nr.match(/^\d{2}(\d{3,4})$/);
-        const seq = matchNew ? parseInt(matchNew[1], 10) : matchOld ? parseInt(matchOld[1], 10) : 0;
+        const matchNew = nr.match(/^O(\d{2})(\d{4})$/);
+        const matchOld = nr.match(/^(\d{2})(\d{3,4})$/);
+        // Zaehler startet jedes Jahr neu: nur Nummern des laufenden Jahres zaehlen
+        const seq = matchNew && matchNew[1] === yy ? parseInt(matchNew[2], 10)
+          : matchOld && matchOld[1] === yy ? parseInt(matchOld[2], 10) : 0;
         if (!isNaN(seq) && seq > max) return seq;
         return max;
       }, 0);
