@@ -357,6 +357,9 @@ export default function Kundendatencenter() {
               <div>
                 <Label className="text-xs">Firma (optional)</Label>
                 <Input value={form.firma} onChange={(e) => setForm({ ...form, firma: e.target.value })} placeholder="Firmenname" />
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Bei einer Firma sind Vorname und Nachname die Kontaktperson (z.Hd.), die Anrede gehört zu ihr. Privatkunde: Firma leer lassen.
+                </p>
               </div>
               <div>
                 <Label className="text-xs">Anrede</Label>

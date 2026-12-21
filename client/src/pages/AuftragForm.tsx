@@ -61,6 +61,9 @@ interface AuftragKategorie {
   reihenfolge: number;
 }
 
+// "Privat" im Feld Firma bedeutet: Privatkunde, keine Firma
+const istFirma = (firma?: string | null) => !!firma && firma.trim() !== "" && firma.trim().toLowerCase() !== "privat";
+
 const empty = {
   titel: "",
   kunde: "",
@@ -133,7 +136,7 @@ export default function AuftragForm({ id }: Props) {
     const adressteile = [k.adresse, k.plz && k.ort ? `${k.plz} ${k.ort}` : k.ort].filter(Boolean);
     setForm((f) => ({
       ...f,
-      kunde: k.firma
+      kunde: istFirma(k.firma)
         ? k.firma
         : [k.vorname, k.nachname].filter(Boolean).join(" "),
       kunde_adresse: adressteile.join("\n"),
@@ -334,7 +337,7 @@ export default function AuftragForm({ id }: Props) {
                     <CommandEmpty>Kein Kunde gefunden.</CommandEmpty>
                     <CommandGroup className="max-h-60 overflow-y-auto">
                       {kunden.map((k) => {
-                        const label = k.firma
+                        const label = istFirma(k.firma)
                           ? `${k.firma} (${k.vorname} ${k.nachname})`
                           : `${k.vorname} ${k.nachname}`.trim();
                         return (

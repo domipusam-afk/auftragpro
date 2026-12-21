@@ -2008,6 +2008,9 @@ export async function registerRoutes(
     kundenNr?: string;
     anrede?: string;
     skontoText?: string;
+    // Firmenkunde: Zeile "z.Hd. Name" unter der Firma und feste Anrede-Zeile
+    empfaengerZHd?: string;
+    ansprache?: string;
   }, tenantId: string, vorlageOverride?: any): Promise<string> {
     // Vorlage aus DB laden (mit Retry + Logo-Fallback aus Offerte-Vorlage)
     // vorlageOverride: wird z.B. von der Live-Vorschau genutzt, damit dort
@@ -2359,6 +2362,7 @@ export async function registerRoutes(
     const anredeText = (() => {
       const anrede = data.anrede || "";
       const name = data.empfaenger || "";
+      if (data.ansprache) return data.ansprache;
       if (!name) return "";
       // Interne Abrechnungen sind kein Brief: keine "Sehr geehrte/r"-Anrede
       if (data.titel === "STUNDENABRECHNUNG") return `Stundenabrechnung für ${name}`;
@@ -2505,6 +2509,7 @@ export async function registerRoutes(
       <div style="position:absolute;top:${empfTopAbs}mm;left:${empfLeftAbs}mm;width:76mm;font-size:9.5pt;color:#222;line-height:1.55;">
         <div style="font-size:7pt;color:#888;margin-bottom:2px;white-space:nowrap;border-bottom:0.5px solid #bbb;padding-bottom:2px;">${data.firma} · ${data.firmaAdresse} · ${data.firmaPlzOrt}</div>
         <div style="font-weight:700;margin-top:2px;">${data.empfaenger}</div>
+        ${data.empfaengerZHd ? `<div>z.Hd. ${data.empfaengerZHd}</div>` : ""}
         ${data.empfaengerStrasse ? `<div>${data.empfaengerStrasse}</div>` : ""}
         ${data.empfaengerPlzOrt  ? `<div>${data.empfaengerPlzOrt}</div>` : ""}
       </div>
@@ -2543,6 +2548,24 @@ export async function registerRoutes(
 
 
   // Helper: Adresse-String in Strasse + PLZ/Ort aufteilen
+  // Firmenkunde: Firma als Empfänger, "z.Hd. Kontaktperson" und passende Anrede.
+  // Firmenkunde = im Kunden steht eine Firma (nicht leer und nicht "Privat"); die Kontaktperson
+  // ist Vorname + Nachname des Kunden. Privatkunden bleiben unverändert (leeres Objekt).
+  async function firmenAnsprache(tenantId: string, kundeName: string): Promise<{ empfaengerZHd?: string; ansprache?: string }> {
+    const norm = (s: unknown) => String(s ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+    const gesucht = norm(kundeName);
+    if (!gesucht) return {};
+    const { data: rows } = await supabase.from("kunden").select("firma,vorname,nachname,anrede").eq("tenant_id", tenantId);
+    const k = (rows || []).find((r: any) => norm(r.firma) && norm(r.firma) !== "privat" && norm(r.firma) === gesucht);
+    if (!k) return {};
+    const nachname = String(k.nachname || "").trim();
+    const person = [k.vorname, k.nachname].map((t: any) => String(t || "").trim()).filter(Boolean).join(" ");
+    let ansprache = "Sehr geehrte Damen und Herren";
+    if (nachname && /^herr/i.test(String(k.anrede || ""))) ansprache = `Sehr geehrter Herr ${nachname}`;
+    else if (nachname && /^frau/i.test(String(k.anrede || ""))) ansprache = `Sehr geehrte Frau ${nachname}`;
+    return { empfaengerZHd: person || undefined, ansprache };
+  }
+
   // Kundennummer aus der kunden-Tabelle anhand des Namens suchen
   async function getKundenNr(name: string): Promise<string> {
     if (!name) return "";
@@ -3038,6 +3061,7 @@ export async function registerRoutes(
         ansprechpersonInternEmail: (req.body as any)?.ansprechpersonInternEmail || "",
         ansprechpersonInternTelefon: (req.body as any)?.ansprechpersonInternTelefon || "",
         ansprechpersonExtern: (req.body as any)?.ansprechpersonExtern || rechnung.ansprechperson_extern || auftrag?.ansprechperson || "",
+        ...(await firmenAnsprache(identity.tenantId, auftrag?.kunde || "")),
         kundenNr: await getKundenNr(auftrag?.kunde || ""),
         anrede: await getKundenAnrede(auftrag?.kunde || ""),
         extraHtmlFullWidth: qrInlineBlock,
@@ -5393,6 +5417,7 @@ export async function registerRoutes(
         showTotals: true,
         extraHtml: mahnung.notiz ? `<div style="margin-top:12px;padding:8px 12px;background:#fff3cd;border-left:3px solid #f0ad4e;font-size:8.5pt;color:#444;white-space:pre-line;">${mahnung.notiz}</div>` : "",
         ansprechpersonIntern: (req.body as any)?.ansprechpersonIntern || rechnung?.ansprechperson_intern || auftrag?.verantwortlicher || "",
+        ...(await firmenAnsprache(identity.tenantId, empfaenger)),
         kundenNr: await getKundenNr(empfaenger),
         anrede: await getKundenAnrede(empfaenger),
       }, identity.tenantId);
@@ -6002,6 +6027,7 @@ export async function registerRoutes(
         ansprechpersonInternEmail: (req.body as any)?.ansprechpersonInternEmail || "",
         ansprechpersonInternTelefon: (req.body as any)?.ansprechpersonInternTelefon || "",
         ansprechpersonExtern: bodyExtern || offerte.ansprechperson_extern || auftrag?.ansprechperson || "",
+        ...(await firmenAnsprache(identity.tenantId, offerte.empfaenger_name || offerte.anrede || auftrag?.kunde || "")),
         kundenNr: await getKundenNr(offerte.empfaenger_name || offerte.anrede || auftrag?.kunde || ""),
         anrede: await getKundenAnrede(offerte.empfaenger_name || offerte.anrede || auftrag?.kunde || ""),
       }, identity.tenantId);
@@ -6076,6 +6102,7 @@ export async function registerRoutes(
         showTotals: true,
         ansprechpersonIntern: offerte.ansprechperson_intern || auftrag?.verantwortlicher || "",
         ansprechpersonExtern: offerte.ansprechperson_extern || auftrag?.ansprechperson || "",
+        ...(await firmenAnsprache(identity.tenantId, offerte.empfaenger_name || offerte.anrede || auftrag?.kunde || "")),
         kundenNr: await getKundenNr(offerte.empfaenger_name || offerte.anrede || auftrag?.kunde || ""),
         anrede: await getKundenAnrede(offerte.empfaenger_name || offerte.anrede || auftrag?.kunde || ""),
       }, identity.tenantId);
@@ -8302,6 +8329,7 @@ export async function registerRoutes(
         showTotals: false,
         extraHtml,
         ansprechpersonIntern: ansprechpersonInternLS,
+        ...(await firmenAnsprache(identity.tenantId, auftrag.kunde_name || auftrag.kunde || "")),
         kundenNr: await getKundenNr(auftrag.kunde_name || auftrag.kunde || ""),
         anrede: await getKundenAnrede(auftrag.kunde_name || auftrag.kunde || ""),
       }, identity.tenantId);
@@ -8369,6 +8397,7 @@ export async function registerRoutes(
         einleitung: `Wir bestätigen Ihnen hiermit den Auftrag ${auftrag.nr || ""} mit folgendem Inhalt:`,
         schluss: `Wir danken Ihnen fuer Ihren Auftrag und stehen fuer Rueckfragen gerne zur Verfuegung.\n\nFreundliche Gruesse\n${firmennameAusSettings(sMap)}`,
         ansprechpersonIntern: ansprechpersonInternAB,
+        ...(await firmenAnsprache(identity.tenantId, auftrag.kunde_name || auftrag.kunde || "")),
         kundenNr: await getKundenNr(auftrag.kunde_name || auftrag.kunde || ""),
         anrede: await getKundenAnrede(auftrag.kunde_name || auftrag.kunde || ""),
       }, identity.tenantId);
