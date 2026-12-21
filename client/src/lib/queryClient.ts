@@ -55,7 +55,9 @@ export const queryClient = new QueryClient({
       queryFn: getQueryFn({ on401: "throw" }),
       refetchInterval: false,
       refetchOnWindowFocus: false,
-      staleTime: Infinity,
+      // Daten gelten 30 Sekunden als frisch. Danach werden sie beim Öffnen einer Seite neu geladen,
+      // damit Änderungen von anderen Geräten (z.B. Stempeln auf dem Handy) nicht ewig fehlen.
+      staleTime: 30_000,
       retry: false,
     },
     mutations: {

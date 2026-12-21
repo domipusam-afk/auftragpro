@@ -76,7 +76,7 @@ function NkStundenBlock({ auftragId }: { auftragId: string }) {
         ...newRow, ist_stunden: stunden, stundensatz: satz, total_chf: stunden * satz,
       });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/nk-stunden", auftragId] }); setNewRow(emptyRow); toast({ title: "IST-Stunden manuell erfasst ✓" }); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/nk-stunden", auftragId] }); queryClient.invalidateQueries({ queryKey: ["/api/nk-stunden-manuell", auftragId] }); setNewRow(emptyRow); toast({ title: "IST-Stunden manuell erfasst ✓" }); },
   });
 
   // DELETE — löscht Zeiterfassung-Einträge aus zeiteintraege, manuelle aus nachkalkulation_stunden
@@ -89,7 +89,7 @@ function NkStundenBlock({ auftragId }: { auftragId: string }) {
       return apiRequest("DELETE", `/api/kalkulation/nk-stunden/${row.id}`);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/nk-stunden", auftragId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/nk-stunden", auftragId] }); queryClient.invalidateQueries({ queryKey: ["/api/nk-stunden-manuell", auftragId] });
       queryClient.invalidateQueries({ queryKey: ["/api/auftraege"] });
       toast({ title: "Eintrag gelöscht ✓" });
     },
@@ -105,7 +105,7 @@ function NkStundenBlock({ auftragId }: { auftragId: string }) {
         bemerkung: editRow.bemerkung,
       });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/nk-stunden", auftragId] }); setEditId(null); setEditRow({}); toast({ title: "Zeile aktualisiert" }); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/nk-stunden", auftragId] }); queryClient.invalidateQueries({ queryKey: ["/api/nk-stunden-manuell", auftragId] }); setEditId(null); setEditRow({}); toast({ title: "Zeile aktualisiert" }); },
     onError: (e: any) => toast({ title: "Fehler", description: e.message, variant: "destructive" }),
   });
 

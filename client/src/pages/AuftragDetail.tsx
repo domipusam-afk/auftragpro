@@ -671,6 +671,7 @@ function RechnungenTab({
       const r = await apiRequest("GET", `/api/auftraege/${id}/rechnungen`);
       return r.json();
     },
+    refetchOnWindowFocus: true,
   });
 
   const bezahltMut = useMutation({
@@ -1633,8 +1634,10 @@ function ZeiterfassungTab({
     queryKey: ["/api/nk-stunden-manuell", id],
     queryFn: async () => {
       if (!id) return [];
-      const r = await apiRequest("GET", `/api/kalkulation/${id}/nk-stunden-manuell`);
-      return r.json();
+      // Die Route liefert Zeiterfassung und manuelle Zeilen zusammen; hier zählen nur die manuellen (Zeiterfassung kommt separat).
+      const r = await apiRequest("GET", `/api/kalkulation/${id}/nk-stunden`);
+      const alle: any[] = await r.json();
+      return alle.filter((z) => z.quelle === "manuell");
     },
     enabled: !!id,
   });
@@ -1642,6 +1645,7 @@ function ZeiterfassungTab({
   const { data: eintraege = [], isLoading } = useQuery<Zeiteintrag[]>({
     queryKey: ["/api/auftraege", id, "zeit"],
     queryFn: () => apiRequest("GET", `/api/auftraege/${id}/zeit`).then(r => r.json()),
+    refetchOnWindowFocus: true,
   });
 
   const { toast: toastZ } = useToast();
@@ -2551,6 +2555,7 @@ export default function AuftragDetail({ id }: Props) {
 
   const { data, isLoading, refetch } = useQuery<DetailData>({
     queryKey: ["/api/auftraege", id],
+    refetchOnWindowFocus: true,
   });
 
   // Offerten für Nachkalkulation laden

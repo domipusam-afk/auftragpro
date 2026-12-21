@@ -6513,6 +6513,34 @@ export async function registerRoutes(
     } catch (e) { res.status(500).json({ message: asError(e) }); }
   });
 
+  // PATCH stunden/:sid — einzelne Zeile ändern (Bezeichnung, Soll-Stunden, Stundensatz)
+  app.patch("/api/vorkalkulation/stunden/:sid", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const b = req.body || {};
+      const upd: Record<string, unknown> = {};
+      if (typeof b.bezeichnung === "string") upd.bezeichnung = b.bezeichnung;
+      for (const feld of ["soll_stunden", "stundensatz"] as const) {
+        if (b[feld] === undefined) continue;
+        const n = Number(b[feld]);
+        if (!Number.isFinite(n) || n < 0) return res.status(400).json({ message: "Bitte gültige Zahlen eingeben." });
+        upd[feld] = n;
+      }
+      if (Object.keys(upd).length === 0) return res.status(400).json({ message: "Keine Änderung angegeben." });
+      const { data, error } = await identity.client
+        .from("vorkalkulation_stunden")
+        .update(upd)
+        .eq("id", req.params.sid)
+        .eq("tenant_id", identity.tenantId)
+        .select()
+        .maybeSingle();
+      if (error) return res.status(500).json({ message: asError(error) });
+      if (!data) return res.status(404).json({ message: "Zeile nicht gefunden." });
+      res.json(data);
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
   // GET material (Stückliste)
   app.get("/api/vorkalkulation/:id/material", async (req, res) => {
     try {
