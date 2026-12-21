@@ -2,7 +2,7 @@
  * Spesen — Auslagen von Mitarbeitern erfassen und als ausbezahlt abhaken.
  * "Abhaken" setzt das Auszahlungsdatum; ausbezahlte Einträge können erst nach Entfernen des Hakens gelöscht werden.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
@@ -12,11 +12,12 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { HandCoins, Plus, Trash2, CheckCircle2, Circle } from "lucide-react";
+import { HandCoins, Plus, Trash2, CheckCircle2, Circle, Paperclip, FileText } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import { formatCHF, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { belegVorbereiten, belegOeffnen } from "@/lib/belegDatei";
 import type { Auftrag } from "@shared/schema";
 
 interface Spese {
@@ -26,6 +27,8 @@ interface Spese {
   kategorie: string;
   beschreibung: string;
   betrag: number;
+  mwst_satz?: number;
+  hat_beleg?: boolean;
   waehrung: string;
   auftrag_id?: string | null;
   ausbezahlt_am?: string | null;
@@ -34,6 +37,13 @@ interface Spese {
 interface Mitarbeiter { id: string; vorname: string; nachname: string; status?: string; }
 
 const KATEGORIEN = ["Material", "Fahrt / Reise", "Verpflegung", "Parkplatz", "Werkzeug", "Übriges"];
+
+const MWST_SAETZE = [
+  { wert: "8.1", text: "8.1 % (Normalsatz)" },
+  { wert: "2.6", text: "2.6 % (Lebensmittel)" },
+  { wert: "3.8", text: "3.8 % (Übernachtung)" },
+  { wert: "0", text: "Keine MWST auf dem Beleg" },
+];
 
 const heute = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
 
@@ -46,6 +56,11 @@ export default function Spesen() {
   const [betrag, setBetrag] = useState("");
   const [beschreibung, setBeschreibung] = useState("");
   const [auftragId, setAuftragId] = useState("none");
+  const [mwstSatz, setMwstSatz] = useState("8.1");
+  const [beleg, setBeleg] = useState<File | null>(null);
+  const belegInput = useRef<HTMLInputElement>(null);
+  const nachtragenId = useRef<string | null>(null);
+  const nachtragenInput = useRef<HTMLInputElement>(null);
   const [filterStatus, setFilterStatus] = useState<"offen" | "ausbezahlt" | "alle">("offen");
   const [filterMitarbeiter, setFilterMitarbeiter] = useState("alle");
 
@@ -74,21 +89,72 @@ export default function Spesen() {
     return msg.replace(/^\d+:\s*/, "");
   };
 
+  const belegSpeichern = async (id: string, file: File) => {
+    const daten = await belegVorbereiten(file);
+    await apiRequest("PUT", `/api/spesen/${id}/beleg`, daten);
+    queryClient.invalidateQueries({ queryKey: ["/api/spesen"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/nk-spesen"] });
+  };
+
   const addMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/spesen", {
-      mitarbeiter: mitarbeiterName,
-      datum,
-      kategorie,
-      betrag,
-      beschreibung,
-      auftrag_id: auftragId === "none" ? null : auftragId,
-    }),
-    onSuccess: () => {
+    mutationFn: async () => {
+      const r = await apiRequest("POST", "/api/spesen", {
+        mitarbeiter: mitarbeiterName,
+        datum,
+        kategorie,
+        betrag,
+        mwst_satz: mwstSatz,
+        beschreibung,
+        auftrag_id: auftragId === "none" ? null : auftragId,
+      });
+      const neu = await r.json();
+      let belegFehler: string | null = null;
+      if (beleg) {
+        try { await belegSpeichern(neu.id, beleg); } catch (e) { belegFehler = await fehlerText(e); }
+      }
+      return { belegFehler };
+    },
+    onSuccess: ({ belegFehler }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/spesen"] });
-      setBetrag(""); setBeschreibung(""); setAuftragId("none");
-      toast({ title: "Spesen erfasst" });
+      queryClient.invalidateQueries({ queryKey: ["/api/nk-spesen"] });
+      setBetrag(""); setBeschreibung(""); setAuftragId("none"); setBeleg(null);
+      if (belegInput.current) belegInput.current.value = "";
+      if (belegFehler) toast({ title: "Spesen erfasst, aber der Beleg fehlt", description: `${belegFehler} Du kannst ihn in der Liste nachtragen.`, variant: "destructive" });
+      else toast({ title: "Spesen erfasst" });
     },
     onError: async (e) => toast({ title: "Fehler beim Speichern", description: await fehlerText(e), variant: "destructive" }),
+  });
+
+  const belegNachtragen = async (file: File) => {
+    const id = nachtragenId.current;
+    if (!id) return;
+    try {
+      await belegSpeichern(id, file);
+      toast({ title: "Beleg gespeichert" });
+    } catch (e) {
+      toast({ title: "Beleg nicht gespeichert", description: await fehlerText(e), variant: "destructive" });
+    }
+  };
+
+  const belegAnsehen = async (id: string) => {
+    const fenster = window.open("", "_blank");
+    try {
+      const r = await apiRequest("GET", `/api/spesen/${id}/beleg`);
+      belegOeffnen(fenster, await r.json());
+    } catch (e) {
+      fenster?.close();
+      toast({ title: "Beleg nicht verfügbar", description: await fehlerText(e), variant: "destructive" });
+    }
+  };
+
+  const belegEntfernen = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/spesen/${id}/beleg`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/spesen"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/nk-spesen"] });
+      toast({ title: "Beleg entfernt" });
+    },
+    onError: async (e) => toast({ title: "Fehler", description: await fehlerText(e), variant: "destructive" }),
   });
 
   const toggleMutation = useMutation({
@@ -96,6 +162,7 @@ export default function Spesen() {
       apiRequest("PATCH", `/api/spesen/${id}`, { ausbezahlt }),
     onSuccess: (_d, v) => {
       queryClient.invalidateQueries({ queryKey: ["/api/spesen"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/nk-spesen"] });
       toast({ title: v.ausbezahlt ? "Als ausbezahlt abgehakt" : "Haken entfernt" });
     },
     onError: async (e) => toast({ title: "Fehler", description: await fehlerText(e), variant: "destructive" }),
@@ -105,6 +172,7 @@ export default function Spesen() {
     mutationFn: (id: string) => apiRequest("DELETE", `/api/spesen/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/spesen"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/nk-spesen"] });
       toast({ title: "Spesen gelöscht" });
     },
     onError: async (e) => toast({ title: "Löschen nicht möglich", description: await fehlerText(e), variant: "destructive" }),
@@ -189,6 +257,15 @@ export default function Spesen() {
             <Input value={betrag} onChange={(e) => setBetrag(e.target.value)} placeholder="0.00" inputMode="decimal" data-testid="spesen-betrag" />
           </div>
           <div>
+            <Label className="text-xs">MWST-Satz auf dem Beleg</Label>
+            <Select value={mwstSatz} onValueChange={setMwstSatz}>
+              <SelectTrigger data-testid="spesen-mwst"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {MWST_SAETZE.map((m) => <SelectItem key={m.wert} value={m.wert}>{m.text}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
             <Label className="text-xs">Auftrag (optional)</Label>
             <Select value={auftragId} onValueChange={setAuftragId}>
               <SelectTrigger><SelectValue placeholder="Kein Auftrag" /></SelectTrigger>
@@ -201,6 +278,16 @@ export default function Spesen() {
           <div>
             <Label className="text-xs">Beschreibung</Label>
             <Input value={beschreibung} onChange={(e) => setBeschreibung(e.target.value)} placeholder="z.B. Schrauben im Baumarkt" />
+          </div>
+          <div className="sm:col-span-2">
+            <Label className="text-xs">Beleg (Foto oder PDF, optional)</Label>
+            <Input
+              ref={belegInput}
+              type="file"
+              accept="image/*,application/pdf"
+              onChange={(e) => setBeleg(e.target.files?.[0] || null)}
+              data-testid="spesen-beleg"
+            />
           </div>
         </div>
         <Button
@@ -269,11 +356,36 @@ export default function Spesen() {
                       <span className="text-sm font-bold" style={{ color: "#e8620a" }}>{formatCHF(Number(s.betrag))}</span>
                     </div>
                     <p className="text-xs text-muted-foreground">
+                      inkl. {Number(s.mwst_satz ?? 0) > 0 ? `${Number(s.mwst_satz)} % MWST` : "keine MWST"}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
                       Auslage vom {formatDate(s.datum)}
                       {bezahlt && ` · ausbezahlt am ${formatDate(s.ausbezahlt_am as string)}`}
                     </p>
                     {auftragTitel && <p className="text-xs text-blue-600 font-medium">{auftragTitel}</p>}
                     {s.beschreibung && <p className="text-xs text-muted-foreground">{s.beschreibung}</p>}
+                    <div className="flex items-center gap-3 pt-1">
+                      {s.hat_beleg ? (
+                        <>
+                          <button onClick={() => belegAnsehen(s.id)} className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1" data-testid={`spesen-beleg-ansehen-${s.id}`}>
+                            <FileText className="h-3 w-3" /> Beleg ansehen
+                          </button>
+                          <button
+                            onClick={async () => { if (await confirm({ title: "Beleg entfernen?", description: "Der gespeicherte Beleg wird gelöscht." })) belegEntfernen.mutate(s.id); }}
+                            className="text-xs text-muted-foreground hover:text-red-600 hover:underline"
+                          >
+                            Beleg entfernen
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => { nachtragenId.current = s.id; nachtragenInput.current?.click(); }}
+                          className="text-xs text-muted-foreground hover:text-blue-600 hover:underline inline-flex items-center gap-1"
+                        >
+                          <Paperclip className="h-3 w-3" /> Beleg anhängen
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <button
                     onClick={async () => {
@@ -291,6 +403,17 @@ export default function Spesen() {
           </div>
         )}
       </Card>
+      <input
+        ref={nachtragenInput}
+        type="file"
+        accept="image/*,application/pdf"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) belegNachtragen(f);
+        }}
+      />
       <ConfirmDialog />
     </div>
   );

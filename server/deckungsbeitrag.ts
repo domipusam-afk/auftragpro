@@ -14,6 +14,15 @@ export interface AuftragIstKosten {
 
 const rundeGeld = (betrag: number) => Math.round(betrag * 100) / 100;
 
+/**
+ * Spesen werden brutto (inkl. MWST laut Beleg) erfasst. Als Kosten zaehlt der
+ * Nettobetrag, weil die Vorsteuer vom Staat zurueckkommt (Vorsteuerabzug).
+ */
+export function spesenNetto(brutto: number, mwstSatz: number): number {
+  const satz = Number.isFinite(mwstSatz) && mwstSatz > 0 ? mwstSatz : 0;
+  return rundeGeld((Number(brutto) || 0) / (1 + satz / 100));
+}
+
 function summiereNachAuftrag(rows: any[] | null, feld: string): Map<string, number> {
   const summen = new Map<string, number>();
   for (const row of rows || []) {
@@ -63,15 +72,21 @@ export async function berechneAuftragIstKosten(
     mitTenant(client.from("nachkalkulation_material").select("auftrag_id, betrag_chf").in("auftrag_id", ids)),
     mitTenant(client.from("nachkalkulation_fremdleistungen").select("auftrag_id, betrag_chf").in("auftrag_id", ids)),
     mitTenant(client.from("nachkalkulation_soek").select("auftrag_id, total_chf").in("auftrag_id", ids)),
+    mitTenant(client.from("spesen").select("auftrag_id, betrag, mwst_satz").in("auftrag_id", ids)),
   ]);
   const fehler = antworten.find((antwort) => antwort.error);
   if (fehler?.error) throw fehler.error;
 
-  const [saetze, nkStunden, zeiteintraege, nkMaterial, nkFremd, nkSoek] = antworten;
+  const [saetze, nkStunden, zeiteintraege, nkMaterial, nkFremd, nkSoek, spesen] = antworten;
   const lohnManuell = summiereNachAuftrag(nkStunden.data, "total_chf");
   const material = summiereNachAuftrag(nkMaterial.data, "betrag_chf");
   const fremdleistungen = summiereNachAuftrag(nkFremd.data, "betrag_chf");
   const soek = summiereNachAuftrag(nkSoek.data, "total_chf");
+  // Spesen von Mitarbeitern mit Auftragsbezug zaehlen als SOEK (netto, ohne Vorsteuer).
+  for (const z of spesen.data || []) {
+    if (!z.auftrag_id) continue;
+    soek.set(z.auftrag_id, (soek.get(z.auftrag_id) || 0) + spesenNetto(Number(z.betrag), Number(z.mwst_satz)));
+  }
   const lohnZeiterfassung = new Map<string, number>();
 
   for (const eintrag of zeiteintraege.data || []) {

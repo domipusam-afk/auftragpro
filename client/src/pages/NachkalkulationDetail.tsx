@@ -508,7 +508,13 @@ function NkSoekBlock({ auftragId }: { auftragId: string }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/nk-soek", auftragId] }),
   });
 
-  const total = rows.reduce((s, r) => s + num(r.total_chf), 0);
+  // Spesen der Mitarbeiter mit Auftragsbezug (Finanzmanagement) zaehlen automatisch mit — netto ohne MWST.
+  const { data: spesenRows = [] } = useQuery<any[]>({
+    queryKey: ["/api/nk-spesen", auftragId],
+    queryFn: async () => { const r = await apiRequest("GET", `/api/kalkulation/${auftragId}/nk-spesen`); return r.json(); },
+  });
+  const spesenTotal = spesenRows.reduce((s, r) => s + num(r.netto), 0);
+  const total = rows.reduce((s, r) => s + num(r.total_chf), 0) + spesenTotal;
 
   return (
     <div>
@@ -593,13 +599,31 @@ function NkSoekBlock({ auftragId }: { auftragId: string }) {
           </tbody>
           <tfoot>
             <tr className="bg-muted/20">
-              <td colSpan={5} className="px-2 py-2 text-xs font-semibold">Total IST-SOEK</td>
+              <td colSpan={5} className="px-2 py-2 text-xs font-semibold">Total IST-SOEK{spesenRows.length > 0 ? " (inkl. Spesen)" : ""}</td>
               <td className="px-2 py-2 text-xs text-right font-mono font-semibold">{chf(total)}</td>
               <td></td>
             </tr>
           </tfoot>
         </table>
       </div>
+      {spesenRows.length > 0 && (
+        <div className="mt-4 rounded-md border p-3">
+          <p className="text-xs font-semibold mb-1">Spesen aus dem Finanzmanagement (automatisch, netto ohne MWST)</p>
+          <table className="w-full text-xs">
+            <tbody>
+              {spesenRows.map((z) => (
+                <tr key={z.id} className="border-b last:border-0">
+                  <td className="py-1 pr-2 font-mono">{z.datum}</td>
+                  <td className="py-1 pr-2">{z.mitarbeiter} · {z.kategorie}{z.beschreibung ? ` · ${z.beschreibung}` : ""}</td>
+                  <td className="py-1 pr-2 text-right font-mono text-muted-foreground">brutto {num(z.betrag).toFixed(2)}</td>
+                  <td className="py-1 text-right font-mono font-semibold">{chf(num(z.netto))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-xs text-muted-foreground mt-1">Zum Ändern oder Löschen: Finanzmanagement, Spesen.</p>
+        </div>
+      )}
       <ConfirmDlg_NkSoek />
     </div>
   );
@@ -619,6 +643,7 @@ function SollIstVergleich({ auftragId }: { auftragId: string }) {
   const { data: nkMat = [] } = useQuery<NkMaterial[]>({ queryKey: ["/api/nk-material", auftragId], queryFn: async () => { const r = await apiRequest("GET", `/api/kalkulation/${auftragId}/nk-material`); return r.json(); } });
   const { data: nkFremd = [] } = useQuery<NkFremd[]>({ queryKey: ["/api/nk-fremd", auftragId], queryFn: async () => { const r = await apiRequest("GET", `/api/kalkulation/${auftragId}/nk-fremd`); return r.json(); } });
   const { data: nkSoek = [] } = useQuery<NkSoek[]>({ queryKey: ["/api/nk-soek", auftragId], queryFn: async () => { const r = await apiRequest("GET", `/api/kalkulation/${auftragId}/nk-soek`); return r.json(); } });
+  const { data: nkSpesen = [] } = useQuery<any[]>({ queryKey: ["/api/nk-spesen", auftragId], queryFn: async () => { const r = await apiRequest("GET", `/api/kalkulation/${auftragId}/nk-spesen`); return r.json(); } });
   const { data: auftrag } = useQuery<any>({ queryKey: ["/api/auftraege", auftragId], queryFn: async () => { const r = await apiRequest("GET", `/api/auftraege/${auftragId}`); return r.json(); } });
   // Rechnungen direkt aus der rechnungen-Tabelle (Source of Truth) statt aus dem
   // veralteten Spiegelfeld auftraege.rechnungs_betrag (kann NULL/veraltet sein, siehe Bug-Fix).
@@ -650,7 +675,7 @@ function SollIstVergleich({ auftragId }: { auftragId: string }) {
   const istLohn = nkStunden.reduce((s, r) => s + num(r.total_chf), 0);
   const istMat = nkMat.reduce((s, r) => s + num(r.betrag_chf), 0);
   const istFremd = nkFremd.reduce((s, r) => s + num(r.betrag_chf), 0);
-  const istSoek = nkSoek.reduce((s, r) => s + num(r.total_chf), 0);
+  const istSoek = nkSoek.reduce((s, r) => s + num(r.total_chf), 0) + nkSpesen.reduce((s, r) => s + num(r.netto), 0);
   const istSelbstkosten = istLohn + istMat + istFremd + istSoek;
   const gewinnVerlust = sollNetto - istSelbstkosten;
 

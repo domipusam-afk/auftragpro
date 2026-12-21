@@ -24,7 +24,7 @@ import {
   type DashboardWidgetId,
 } from "../shared/dashboardWidgets";
 import { getDefaultTenantId } from "./tenant-context";
-import { berechneAuftragIstKosten, ladeFinanzenUebersichtZeilen, stundensatzFuer, zurichKalenderjahr } from "./deckungsbeitrag";
+import { berechneAuftragIstKosten, ladeFinanzenUebersichtZeilen, spesenNetto, stundensatzFuer, zurichKalenderjahr } from "./deckungsbeitrag";
 import { berechneAuftragVorkalkulation } from "./vorkalkulation";
 import { registerSuperAdminRoutes } from "./super-admin/routes";
 
@@ -5310,7 +5310,12 @@ export async function registerRoutes(
       const { data, error } = await identity.client.from("spesen").select("*")
         .eq("tenant_id", identity.tenantId).order("datum", { ascending: false }).order("erstellt", { ascending: false });
       if (error) throw error;
-      res.json(data || []);
+      // Belege werden nicht mitgeliefert (zu gross) — nur ob einer vorhanden ist.
+      const { data: belege, error: belegFehler } = await identity.client.from("spesen_belege").select("spesen_id")
+        .eq("tenant_id", identity.tenantId);
+      if (belegFehler) throw belegFehler;
+      const mitBeleg = new Set((belege || []).map((b: any) => b.spesen_id));
+      res.json((data || []).map((z: any) => ({ ...z, hat_beleg: mitBeleg.has(z.id) })));
     } catch (e) { res.status(500).json({ message: asError(e) }); }
   });
 
@@ -5326,6 +5331,17 @@ export async function registerRoutes(
       const betrag = Math.round(parseFloat(String(b.betrag ?? "").replace(",", ".")) * 100) / 100;
       if (!Number.isFinite(betrag) || betrag <= 0 || betrag > 1000000) return res.status(400).json({ message: "Bitte einen Betrag grösser als 0 angeben." });
       const kategorie = SPESEN_KATEGORIEN.includes(String(b.kategorie)) ? String(b.kategorie) : "Übriges";
+      // MWST-Satz auf dem Beleg (in %). Ohne Angabe: Satz aus den Einstellungen.
+      const mwstSatz = b.mwst_satz === undefined || b.mwst_satz === null || b.mwst_satz === ""
+        ? await ladeMwstSatz(identity)
+        : Math.round(parseFloat(String(b.mwst_satz).replace(",", ".")) * 100) / 100;
+      if (!Number.isFinite(mwstSatz) || mwstSatz < 0 || mwstSatz > 20) return res.status(400).json({ message: "Bitte einen gültigen MWST-Satz angeben." });
+      if (b.auftrag_id) {
+        const { data: auftragDaten, error: auftragFehler } = await identity.client.from("auftraege").select("id")
+          .eq("id", String(b.auftrag_id)).eq("tenant_id", identity.tenantId).maybeSingle();
+        if (auftragFehler) throw auftragFehler;
+        if (!auftragDaten) return res.status(400).json({ message: "Der gewählte Auftrag wurde nicht gefunden." });
+      }
       const eintrag = {
         id: uid(),
         tenant_id: identity.tenantId,
@@ -5334,6 +5350,7 @@ export async function registerRoutes(
         kategorie,
         beschreibung: typeof b.beschreibung === "string" ? b.beschreibung.trim().slice(0, 500) : "",
         betrag,
+        mwst_satz: mwstSatz,
         waehrung: "CHF",
         auftrag_id: b.auftrag_id ? String(b.auftrag_id) : null,
         ausbezahlt_am: null,
@@ -5370,6 +5387,68 @@ export async function registerRoutes(
       const { error } = await identity.client.from("spesen").delete().eq("id", req.params.id).eq("tenant_id", identity.tenantId);
       if (error) throw error;
       res.json({ ok: true });
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  // Belegfoto / Beleg-PDF zu einer Spese (genau ein Beleg pro Eintrag).
+  const BELEG_MIME = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+  const BELEG_MAX_BASE64 = 6 * 1024 * 1024; // ca. 4.5 MB Originaldatei
+
+  app.get("/api/spesen/:id/beleg", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const { data, error } = await identity.client.from("spesen_belege").select("name,mime,daten")
+        .eq("spesen_id", req.params.id).eq("tenant_id", identity.tenantId).maybeSingle();
+      if (error) throw error;
+      if (!data) return res.status(404).json({ message: "Kein Beleg vorhanden." });
+      res.json(data);
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  app.put("/api/spesen/:id/beleg", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const b = req.body || {};
+      const mime = String(b.mime ?? "");
+      const daten = String(b.daten ?? "").replace(/^data:[^,]*,/, "");
+      if (!BELEG_MIME.includes(mime)) return res.status(400).json({ message: "Erlaubt sind nur Fotos (JPG, PNG, WebP) und PDF." });
+      if (!daten || !/^[A-Za-z0-9+/=\s]+$/.test(daten)) return res.status(400).json({ message: "Der Beleg konnte nicht gelesen werden." });
+      if (daten.length > BELEG_MAX_BASE64) return res.status(413).json({ message: "Der Beleg ist zu gross (maximal ca. 4 MB)." });
+      const { data: spese, error: spesenFehler } = await identity.client.from("spesen").select("id")
+        .eq("id", req.params.id).eq("tenant_id", identity.tenantId).maybeSingle();
+      if (spesenFehler) throw spesenFehler;
+      if (!spese) return res.status(404).json({ message: "Spesen-Eintrag nicht gefunden." });
+      const name = typeof b.name === "string" && b.name.trim() ? b.name.trim().slice(0, 200) : "Beleg";
+      const { error } = await identity.client.from("spesen_belege")
+        .upsert({ spesen_id: req.params.id, tenant_id: identity.tenantId, name, mime, daten }, { onConflict: "spesen_id" });
+      if (error) throw error;
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  app.delete("/api/spesen/:id/beleg", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const { error } = await identity.client.from("spesen_belege").delete()
+        .eq("spesen_id", req.params.id).eq("tenant_id", identity.tenantId);
+      if (error) throw error;
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ message: asError(e) }); }
+  });
+
+  // Spesen eines Auftrags fuer die Nachkalkulation (SOEK, netto ohne Vorsteuer).
+  app.get("/api/kalkulation/:auftragsId/nk-spesen", async (req, res) => {
+    try {
+      const identity = dashboardPreferenceIdentity(req);
+      if (!identity) return res.status(401).json({ message: "Authentifizierung erforderlich." });
+      const { data, error } = await identity.client.from("spesen")
+        .select("id, mitarbeiter, datum, kategorie, beschreibung, betrag, mwst_satz, ausbezahlt_am")
+        .eq("auftrag_id", req.params.auftragsId).eq("tenant_id", identity.tenantId).order("datum");
+      if (error) throw error;
+      res.json((data || []).map((z: any) => ({ ...z, netto: spesenNetto(Number(z.betrag), Number(z.mwst_satz)) })));
     } catch (e) { res.status(500).json({ message: asError(e) }); }
   });
 
@@ -6990,6 +7069,7 @@ export async function registerRoutes(
         const { data: nakaMaterial = [] } = await supabase.from("nachkalkulation_material").select("*").eq("auftrag_id", id);
         const { data: nakaFremd = [] } = await supabase.from("nachkalkulation_fremdleistungen").select("*").eq("auftrag_id", id);
         const { data: nakaSoek = [] } = await supabase.from("nachkalkulation_soek").select("*").eq("auftrag_id", id);
+        const { data: nakaSpesen = [] } = await supabase.from("spesen").select("betrag, mwst_satz").eq("auftrag_id", id);
 
         const fmt = (n: number) => `CHF ${n.toFixed(2)}`;
         const fmtH = (min: number) => `${(min / 60).toFixed(2)} h`;
@@ -7033,7 +7113,8 @@ export async function registerRoutes(
         const istTotalMinuten = (zeiteintraege as any[]).reduce((s, z) => s + (Number(z.dauer_minuten) || 0), 0);
         const istMaterialCHF = (nakaMaterial as any[]).reduce((s, r) => s + Number(r.betrag_chf), 0);
         const istFremdCHF = (nakaFremd as any[]).reduce((s, r) => s + Number(r.betrag_chf), 0);
-        const istSoekCHF = (nakaSoek as any[]).reduce((s, r) => s + Number(r.total_chf), 0);
+        const istSoekCHF = (nakaSoek as any[]).reduce((s, r) => s + Number(r.total_chf), 0)
+          + (nakaSpesen as any[]).reduce((s, r) => s + spesenNetto(Number(r.betrag), Number(r.mwst_satz)), 0);
         const istSubtotal = istStundenCHF + istMaterialCHF + istFremdCHF + istSoekCHF;
 
         const p1 = addPage();
@@ -8958,10 +9039,11 @@ export async function registerRoutes(
       const y = parseInt(jahr) || new Date().getFullYear();
       const q = parseInt(quartal) || Math.floor(new Date().getMonth() / 3) + 1;
 
-      const vonDate = new Date(y, (q - 1) * 3, 1);
-      const bisDate = new Date(y, q * 3, 0);
-      const von = vonDate.toISOString().slice(0, 10);
-      const bis = bisDate.toISOString().slice(0, 10);
+      // Quartalsgrenzen als reine Datumstexte (keine Zeitzonen-Verschiebung).
+      const pad2 = (n: number) => String(n).padStart(2, "0");
+      const letzterTag = new Date(Date.UTC(y, q * 3, 0)).getUTCDate();
+      const von = `${y}-${pad2((q - 1) * 3 + 1)}-01`;
+      const bis = `${y}-${pad2(q * 3)}-${pad2(letzterTag)}`;
 
       const sMap = einstellungenMap(await ladeTenantEinstellungen(identity));
       const mwstSatz = mwstSatzAusSettings(sMap);
@@ -8984,13 +9066,26 @@ export async function registerRoutes(
       }
 
       // Eingangsrechnungen — alle im Quartal (Vorsteuer nach Belegdatum)
-      const { data: eingang } = await identity.client
+      // Nur Spalten, die es wirklich gibt; stornierte Rechnungen zaehlen nicht.
+      const { data: eingang, error: eingangFehler } = await identity.client
         .from("eingangsrechnungen")
-        .select("nr,betrag,datum,lieferant,mwst_betrag,mwst_prozent,status")
+        .select("id,betrag,datum,lieferant,status")
+        .eq("tenant_id", identity.tenantId)
+        .neq("status", "storniert")
+        .gte("datum", von)
+        .lte("datum", bis)
+        .order("datum");
+      if (eingangFehler) throw eingangFehler;
+
+      // Spesen: Beleg-Betrag ist brutto; Vorsteuer nach Belegdatum, wie bei Eingangsrechnungen.
+      const { data: spesenQuartal, error: spesenFehler } = await identity.client
+        .from("spesen")
+        .select("id,datum,mitarbeiter,kategorie,betrag,mwst_satz")
         .eq("tenant_id", identity.tenantId)
         .gte("datum", von)
         .lte("datum", bis)
         .order("datum");
+      if (spesenFehler) throw spesenFehler;
 
       const ausgangDetails = (ausgang || []).map((r: any) => {
         // rechnungen.betrag ist in der DB NETTO (Positionssumme exkl. MWST), genau wie im
@@ -9003,12 +9098,20 @@ export async function registerRoutes(
 
       const eingangDetails = (eingang || []).map((e: any) => {
         const brutto = Number(e.betrag) || 0;
-        const vorsteuer = e.mwst_betrag
-          ? Number(e.mwst_betrag)
-          : Math.round(brutto / (1 + mwstSatz / 100) * (mwstSatz / 100) * 100) / 100;
+        const vorsteuer = Math.round(brutto / (1 + mwstSatz / 100) * (mwstSatz / 100) * 100) / 100;
         const netto = Math.round((brutto - vorsteuer) * 100) / 100;
-        return { nr: e.nr, datum: e.datum, lieferant: e.lieferant || "", brutto, netto, vorsteuer, status: e.status || "offen" };
+        return { nr: "Eingang", datum: e.datum, lieferant: e.lieferant || "", brutto, netto, vorsteuer, status: e.status || "offen" };
       });
+      for (const z of spesenQuartal || []) {
+        const brutto = Math.round((Number(z.betrag) || 0) * 100) / 100;
+        const netto = spesenNetto(brutto, Number(z.mwst_satz));
+        const vorsteuer = Math.round((brutto - netto) * 100) / 100;
+        eingangDetails.push({
+          nr: "Spesen", datum: z.datum, lieferant: `${z.mitarbeiter} – ${z.kategorie}`,
+          brutto, netto, vorsteuer, status: "Spesen",
+        });
+      }
+      eingangDetails.sort((a: any, b: any) => String(a.datum).localeCompare(String(b.datum)));
 
       const ausgangBrutto   = ausgangDetails.reduce((s: number, r: any) => s + r.brutto, 0);
       const ausgangNetto    = ausgangDetails.reduce((s: number, r: any) => s + r.netto, 0);
@@ -9940,6 +10043,7 @@ export async function registerRoutes(
         identity.client.from("nachkalkulation_material").select("id").eq("tenant_id", identity.tenantId).eq("auftrag_id", auftragId).gt("betrag_chf", 0).limit(1),
         identity.client.from("nachkalkulation_fremdleistungen").select("id").eq("tenant_id", identity.tenantId).eq("auftrag_id", auftragId).gt("betrag_chf", 0).limit(1),
         identity.client.from("nachkalkulation_soek").select("id").eq("tenant_id", identity.tenantId).eq("auftrag_id", auftragId).gt("total_chf", 0).limit(1),
+        identity.client.from("spesen").select("id").eq("tenant_id", identity.tenantId).eq("auftrag_id", auftragId).gt("betrag", 0).limit(1),
       ]);
       for (const check of minDataChecks) {
         if (check.error) throw check.error;
