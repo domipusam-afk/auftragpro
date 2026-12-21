@@ -38,7 +38,6 @@ import Kundendatencenter from "@/pages/Kundendatencenter";
 import DokumenteUebersicht from "@/pages/DokumenteUebersicht";
 import Offerten from "@/pages/Offerten";
 import Lohnabrechnung from "@/pages/Lohnabrechnung";
-import Ferienplanung from "@/pages/Ferienplanung";
 import Stundenauswertung from "@/pages/Stundenauswertung";
 import Lieferanten from "@/pages/Lieferanten";
 import GarantieUebersicht from "@/pages/GarantieUebersicht";
@@ -99,7 +98,6 @@ function AppRouter() {
       <Route path="/dokumente">{() => <Geschuetzt modul="dokumente_uebersicht" label="Dokumente"><DokumenteUebersicht /></Geschuetzt>}</Route>
       <Route path="/offerten">{() => <Geschuetzt modul="offerten" label="Offerten"><Offerten /></Geschuetzt>}</Route>
       <Route path="/lohnabrechnung">{() => <Geschuetzt modul="ressourcen_lohnabrechnung" label="Lohnabrechnung"><Lohnabrechnung /></Geschuetzt>}</Route>
-      <Route path="/ferienplanung">{() => <Geschuetzt modul="ressourcen_ferienplanung" label="Ferienplanung"><Ferienplanung /></Geschuetzt>}</Route>
       <Route path="/stundenauswertung">{() => <Geschuetzt modul="ressourcen_stundenauswertung" label="Stundenauswertung"><Stundenauswertung /></Geschuetzt>}</Route>
       <Route path="/lieferanten">{() => <Geschuetzt modul="einkauf_lieferanten_material" label="Lieferanten & Material"><Lieferanten /></Geschuetzt>}</Route>
       <Route path="/garantien">{() => <Geschuetzt modul="finanzmanagement_garantien" label="Garantieübersicht"><GarantieUebersicht /></Geschuetzt>}</Route>

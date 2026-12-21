@@ -7095,59 +7095,6 @@ export async function registerRoutes(
   });
 
 
-  // ─── Ferien ───────────────────────────────────────────────────────────────────
-  app.get("/api/ferien", async (_req, res) => {
-    try {
-      const { data, error } = await supabase
-        .from("ferien")
-        .select("*")
-        .order("von", { ascending: false });
-      if (error) throw error;
-      // Mitarbeiter-Namen separat laden
-      const { data: mitarbeiter } = await supabase.from("mitarbeiter").select("id, vorname, nachname");
-      const result = (data || []).map((f: any) => {
-        const ma = (mitarbeiter || []).find((m: any) => m.id === f.mitarbeiter_id);
-        return { ...f, mitarbeiter_name: ma ? `${ma.vorname} ${ma.nachname}`.trim() : f.mitarbeiter_id };
-      });
-      res.json(result);
-    } catch (e) { res.status(500).json({ message: asError(e) }); }
-  });
-
-  app.post("/api/ferien", async (req, res) => {
-    try {
-      const { mitarbeiter_id, von, bis, typ, notiz } = req.body;
-      const eintrag = {
-        id: uid(),
-        mitarbeiter_id,
-        von,
-        bis,
-        typ: typ || "ferien",
-        notiz: notiz || "",
-        erstellt: new Date().toISOString(),
-      };
-      const { data, error } = await supabase.from("ferien").insert(eintrag).select().single();
-      if (error) throw error;
-      res.json(data);
-    } catch (e) { res.status(500).json({ message: asError(e) }); }
-  });
-
-  app.patch("/api/ferien/:id", async (req, res) => {
-    try {
-      const { data, error } = await supabase
-        .from("ferien").update(req.body).eq("id", req.params.id).select().single();
-      if (error) throw error;
-      res.json(data);
-    } catch (e) { res.status(500).json({ message: asError(e) }); }
-  });
-
-  app.delete("/api/ferien/:id", async (req, res) => {
-    try {
-      const { error } = await supabase.from("ferien").delete().eq("id", req.params.id);
-      if (error) throw error;
-      res.json({ ok: true });
-    } catch (e) { res.status(500).json({ message: asError(e) }); }
-  });
-
   // ─── Lieferanten ─────────────────────────────────────────────────────────
   // Whitelist: welche Felder darf der Client fuer einen Lieferanten setzen?
   // Alles andere (id, tenant_id, erstellt) wird serverseitig gesetzt bzw. verworfen.
