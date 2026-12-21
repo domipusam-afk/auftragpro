@@ -43,7 +43,6 @@ import {
   Eye,
   ArrowRightLeft,
   MapPin,
-  Cpu,
   TrendingUp,
   TrendingDown,
   Minus,
@@ -1411,8 +1410,6 @@ function OffertenTab({ id, auftrag, vorlage, onVorlageUebernommen, preiseSichtba
 }
 
 // ─── Ort/Maschinenpark Select (inline) ───────────────────────────────────────
-const ORT_OPTIONS_D = ["Avor", "Werkstatt", "Montage", "Fremdmontage"] as const;
-const MASCHINEN_OPTIONS_D = ["Kleine Maschinen", "Mittlere Maschinen", "Grosse Maschinen"] as const;
 
 function ortLabelD(ort?: string | null, maschine?: string | null): string {
   if (!ort) return "—";
@@ -1458,14 +1455,6 @@ function ZeiterfassungTab({
   preiseSichtbar: boolean;
 }) {
   const { toast } = useToast();
-  const [mitarbeiter, setMitarbeiter] = useState("");
-  const [beschreibung, setBeschreibung] = useState("");
-  const [datum, setDatum] = useState(new Date().toISOString().slice(0, 10));
-  const [startZeit, setStartZeit] = useState("");
-  const [endZeit, setEndZeit] = useState("");
-  const [ort, setOrt] = useState<string>("");
-  const [maschine, setMaschine] = useState<string>("");
-
   // Mitarbeiter aus der Mitarbeiterakte laden (inkl. stundensatz für Nachkalkulation)
   const { data: mitarbeiterListe = [] } = useQuery<MitarbeiterD[]>({
     queryKey: ["/api/mitarbeiter"],
@@ -1505,21 +1494,6 @@ function ZeiterfassungTab({
     queryFn: () => apiRequest("GET", `/api/auftraege/${id}/zeit`).then(r => r.json()),
   });
 
-  const addMutation = useMutation({
-    mutationFn: () => apiRequest("POST", `/api/auftraege/${id}/zeit`, {
-      mitarbeiter, beschreibung, datum, start_zeit: startZeit, end_zeit: endZeit,
-      ort: ort || null,
-      maschinenpark: (ort === "Werkstatt" && maschine) ? maschine : null,
-    }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/auftraege", id, "zeit"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/zeiteintraege/monatsauswertung"] });
-      setMitarbeiter(""); setBeschreibung(""); setStartZeit(""); setEndZeit(""); setOrt(""); setMaschine("");
-      toast({ title: "Zeit erfasst ✓" });
-    },
-  });
-
   const delMutation = useMutation({
     mutationFn: (zid: string) => apiRequest("DELETE", `/api/auftraege/${id}/zeit/${zid}`),
     onSuccess: () => {
@@ -1533,17 +1507,6 @@ function ZeiterfassungTab({
   const totalMin = eintraege.reduce((s, e) => s + (e.dauer_minuten || 0), 0);
   const totalH = Math.floor(totalMin / 60);
   const totalM = totalMin % 60;
-
-  // Dauer-Vorschau
-  let dauerVorschau = "";
-  if (startZeit && endZeit) {
-    const [sh, sm] = startZeit.split(":").map(Number);
-    const [eh, em] = endZeit.split(":").map(Number);
-    const min = (eh * 60 + em) - (sh * 60 + sm);
-    if (min > 0) dauerVorschau = `${Math.floor(min / 60)}h ${min % 60}min`;
-  }
-
-  const canSave = !!startZeit && !!endZeit && !!mitarbeiter && !!ort && (ort !== "Werkstatt" || !!maschine);
 
   // ── Nachkalkulation ──────────────────────────────────────────────────────────
   // Kosten pro Ort/Maschine
@@ -1624,86 +1587,14 @@ function ZeiterfassungTab({
           </div>
         </div>
       )}
-      {/* Formular */}
-      <Card className="p-4 space-y-3">
-        <p className="text-sm font-semibold">Neue Zeit erfassen</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <Label className="text-xs">1. Mitarbeiter</Label>
-            <Select value={mitarbeiter} onValueChange={setMitarbeiter}>
-              <SelectTrigger className="mt-1" data-testid="zeit-mitarbeiter">
-                <SelectValue placeholder="Mitarbeiter wählen…" />
-              </SelectTrigger>
-              <SelectContent>
-                {mitarbeiterListe.map((m: any) => (
-                  <SelectItem key={m.id} value={`${m.vorname} ${m.nachname}`}>
-                    {m.vorname} {m.nachname}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <Label className="text-xs">Datum</Label>
-            <Input type="date" value={datum} onChange={e => setDatum(e.target.value)} className="mt-1" data-testid="zeit-datum" />
-          </div>
-        </div>
-
-        {/* 2. Ort + 3. Maschinenpark */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <Label className="text-xs flex items-center gap-1"><MapPin className="h-3 w-3" />2. Wo</Label>
-            <Select value={ort} onValueChange={(v) => { setOrt(v); setMaschine(""); }}>
-              <SelectTrigger className="mt-1"><SelectValue placeholder="Ort auswählen…" /></SelectTrigger>
-              <SelectContent>
-                {ORT_OPTIONS_D.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          {ort === "Werkstatt" && (
-            <div>
-              <Label className="text-xs flex items-center gap-1"><Cpu className="h-3 w-3" />3. Maschinenpark</Label>
-              <Select value={maschine} onValueChange={setMaschine}>
-                <SelectTrigger className="mt-1"><SelectValue placeholder="Maschinen…" /></SelectTrigger>
-                <SelectContent>
-                  {MASCHINEN_OPTIONS_D.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          <div>
-            <Label className="text-xs">Start</Label>
-            <Input type="time" value={startZeit} onChange={e => setStartZeit(e.target.value)} className="mt-1" data-testid="zeit-start" />
-          </div>
-          <div>
-            <Label className="text-xs">Ende</Label>
-            <Input type="time" value={endZeit} onChange={e => setEndZeit(e.target.value)} className="mt-1" data-testid="zeit-ende" />
-          </div>
-          <div>
-            <Label className="text-xs">Dauer</Label>
-            <div className="h-10 flex items-center px-3 rounded-md border bg-muted text-sm text-muted-foreground mt-1">
-              {dauerVorschau || "—"}
-            </div>
-          </div>
-        </div>
-        <div>
-          <Label className="text-xs">Beschreibung (optional)</Label>
-          <Input value={beschreibung} onChange={e => setBeschreibung(e.target.value)} placeholder="Was wurde gemacht?" className="mt-1" data-testid="zeit-beschreibung" />
-        </div>
-        <Button
-          onClick={() => addMutation.mutate()}
-          disabled={!canSave || addMutation.isPending}
-          className="w-full bg-[#e8620a] hover:bg-[#cf5509] text-white"
-          data-testid="zeit-speichern"
-        >
-          <Plus className="w-4 h-4 mr-1" /> Zeit speichern
-        </Button>
-        {!canSave && mitarbeiter && startZeit && endZeit && (
-          <p className="text-xs text-amber-600 text-center">⚠ {!ort ? "Ort fehlt" : "Maschinenpark fehlt"}</p>
-        )}
+      {/* Erfassen passiert nur auf der Seite Zeiterfassung (ein Ort statt zwei) */}
+      <Card className="p-4 flex items-center justify-between gap-3 flex-wrap">
+        <p className="text-sm text-muted-foreground">Zeiten werden auf der Seite Zeiterfassung erfasst (Stempeluhr oder manuell).</p>
+        <Link href="/zeiterfassung">
+          <Button size="sm" className="bg-[#e8620a] hover:bg-[#cf5509] text-white" data-testid="zeit-zur-zeiterfassung">
+            <Clock className="w-4 h-4 mr-1" /> Zeit erfassen
+          </Button>
+        </Link>
       </Card>
 
       {/* ── Nachkalkulation ─────────────────────────────────────────────────── */}
