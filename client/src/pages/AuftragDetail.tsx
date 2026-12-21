@@ -1858,7 +1858,7 @@ function ZeiterfassungTab({
       ) : eintraege.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-6">Noch keine Zeiteinträge.</p>
       ) : (
-        <ZeitTageListe eintraege={eintraege as any[]} ortLabel={ortLabelD} onDelete={(zid) => delMutation.mutate(zid)} />
+        <ZeitTageListe eintraege={eintraege as any[]} ortLabel={ortLabelD} onDelete={(zid) => delMutation.mutate(zid)} modus="monate" />
       )}
     </div>
   );

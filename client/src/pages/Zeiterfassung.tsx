@@ -778,7 +778,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
         {letzte.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-4">Noch keine Zeiteinträge.</p>
         ) : (
-          <ZeitTageListe eintraege={letzte} ortLabel={ortLabel} onDelete={(id) => delLetzte.mutate(id)} auftragLabel={auftragLabel} maxTage={6} />
+          <ZeitTageListe eintraege={letzte} ortLabel={ortLabel} onDelete={(id) => delLetzte.mutate(id)} auftragLabel={auftragLabel} maxTage={7} />
         )}
       </Card>
 
@@ -796,7 +796,7 @@ function ManuelleErfassung({ auftraege, mitarbeiter }: { auftraege: Auftrag[], m
           {eintraege.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-6">Noch keine Zeiteinträge.</p>
           ) : (
-            <ZeitTageListe eintraege={eintraege} ortLabel={ortLabel} onDelete={(id) => delMutation.mutate(id)} />
+            <ZeitTageListe eintraege={eintraege} ortLabel={ortLabel} onDelete={(id) => delMutation.mutate(id)} modus="monate" />
           )}
         </Card>
       )}
