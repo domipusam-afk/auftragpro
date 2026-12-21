@@ -1762,13 +1762,11 @@ export async function registerRoutes(
     const fertig = (zeiten || []).filter((z: any) => z.end_zeit && Number(z.dauer_minuten) > 0);
     const gruppen = new Map<string, any[]>();
     for (const z of fertig) {
-      const key = `${z.datum}|${z.mitarbeiter || ""}`;
+      // Eine Zeile pro Tag, ohne Mitarbeitername (der Kunde braucht nur Tag, Zeitfenster und Stunden)
+      const key = String(z.datum);
       gruppen.set(key, [...(gruppen.get(key) || []), z]);
     }
-    const zeilen = Array.from(gruppen.entries()).map(([key, liste]) => {
-      const trenn = key.indexOf("|");
-      const datum = key.slice(0, trenn);
-      const mitarbeiter = key.slice(trenn + 1);
+    const zeilen = Array.from(gruppen.entries()).map(([datum, liste]) => {
       const minuten = liste.reduce((s, z) => s + (Number(z.dauer_minuten) || 0), 0);
       const menge = rundeBetrag(minuten / 60);
       const fenster = liste.map((z) => `${hhmm(z.start_zeit)}–${hhmm(z.end_zeit)} Uhr`).join(" / ");
@@ -1776,7 +1774,7 @@ export async function registerRoutes(
       return {
         zeit_ids: liste.map((z) => z.id as string),
         datum,
-        beschreibung: `Montagestunden ${datumKurz(datum)}${mitarbeiter ? ` – ${mitarbeiter}` : ""}\n${fenster}`,
+        beschreibung: `Montagestunden ${datumKurz(datum)}\n${fenster}`,
         menge, einheit: "Std.", einzelpreis: satz, betrag,
       };
     });
