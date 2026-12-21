@@ -2976,7 +2976,7 @@ export async function registerRoutes(
       const { id } = req.params;
       const { data: existingR } = await identity.client
         .from("rechnungen")
-        .select("auftrag_id")
+        .select("auftrag_id,nr")
         .eq("id", id)
         .eq("tenant_id", identity.tenantId)
         .maybeSingle();
@@ -2987,6 +2987,46 @@ export async function registerRoutes(
         .eq("id", id)
         .eq("tenant_id", identity.tenantId);
       if (error) throw error;
+      // Nummern wieder auffuellen: Wird z.B. R270005 geloescht, wird R270005_2 wieder zu R270005.
+      // Nur neue (ab 1.1.2027) und noch nicht bezahlte Rechnungen werden umbenannt, alte und bezahlte bleiben unveraendert.
+      if (existingR.auftrag_id && existingR.nr) {
+        try {
+          const baseNr = String(existingR.nr).replace(/_\d+$/, "");
+          const { data: rest } = await identity.client
+            .from("rechnungen")
+            .select("id,nr,erstellt,bezahlt_am")
+            .eq("auftrag_id", existingR.auftrag_id)
+            .eq("tenant_id", identity.tenantId);
+          const gruppe = (rest || []).filter((r: any) => {
+            const n = String(r.nr || "");
+            return n === baseNr || n.startsWith(baseNr + "_");
+          });
+          const seq = (n: string) => (n === baseNr ? 1 : parseInt(n.slice(baseNr.length + 1), 10) || 0);
+          const belegt = new Set<string>(gruppe.map((r: any) => String(r.nr)));
+          const kandidaten = gruppe
+            .filter((r: any) => !r.bezahlt_am && String(r.erstellt || "") >= "2027-01-01")
+            .sort((a: any, b: any) => seq(String(a.nr)) - seq(String(b.nr)));
+          for (const r of kandidaten) {
+            const aktuell = seq(String(r.nr));
+            for (let k = 1; k < aktuell; k++) {
+              const ziel = k === 1 ? baseNr : `${baseNr}_${k}`;
+              if (belegt.has(ziel)) continue;
+              const { error: upErr } = await identity.client
+                .from("rechnungen")
+                .update({ nr: ziel })
+                .eq("id", r.id)
+                .eq("tenant_id", identity.tenantId);
+              if (!upErr) {
+                belegt.delete(String(r.nr));
+                belegt.add(ziel);
+              }
+              break;
+            }
+          }
+        } catch (renErr) {
+          console.error("Rechnungsnummern neu ordnen fehlgeschlagen:", renErr);
+        }
+      }
       if (existingR.auftrag_id) await syncRechnungsBetrag(existingR.auftrag_id, identity);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ message: asError(e) }); }
