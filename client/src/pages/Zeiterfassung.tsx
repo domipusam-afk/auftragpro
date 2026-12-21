@@ -247,6 +247,18 @@ function StempeluhrWidget({ mitarbeiter, auftraege, stundensaetze }: { mitarbeit
     refetchInterval: 60000,
   });
 
+  // Heutige Stempelungen des gewählten Mitarbeiters (Blöcke, z.B. Morgen und Nachmittag)
+  const { data: alleHeute = [] } = useQuery<Zeiteintrag[]>({
+    queryKey: ["/api/zeiteintraege"],
+    queryFn: () => apiRequest("GET", "/api/zeiteintraege").then((r) => r.json()),
+    enabled: !!maName,
+  });
+  const heutigeBloecke = maName
+    ? alleHeute
+        .filter((e) => e.mitarbeiter === maName && e.datum === heuteCH())
+        .sort((a, b) => (a.start_zeit || "").localeCompare(b.start_zeit || ""))
+    : [];
+
   const einMutation = useMutation({
     mutationFn: () => {
       const beschreibung = selectedAuftragId === "free"
@@ -479,6 +491,42 @@ function StempeluhrWidget({ mitarbeiter, auftraege, stundensaetze }: { mitarbeit
         <p className="text-xs text-amber-600 text-center">
           {!ort ? "⚠ Bitte Ort auswählen" : "⚠ Bitte Maschinenpark auswählen"}
         </p>
+      )}
+
+      {/* Heute: alle Blöcke des Tages */}
+      {selectedMaId && heutigeBloecke.length > 0 && (
+        <div className="border-t pt-3" data-testid="stempel-heute">
+          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Heute</p>
+          <div className="space-y-1.5">
+            {heutigeBloecke.map((e) => {
+              const laeuft = !e.end_zeit;
+              const auftrag = e.auftrag_id ? auftraege.find((a) => a.id === e.auftrag_id) : null;
+              const von = (e.start_zeit || "").slice(0, 5);
+              const bis = e.end_zeit ? e.end_zeit.slice(0, 5) : "läuft";
+              return (
+                <div key={e.id}
+                  className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm ${laeuft ? "bg-green-50 border-green-200 dark:bg-green-950/30 dark:border-green-800" : "bg-muted/30"}`}>
+                  <div className="min-w-0">
+                    <div className="font-mono font-semibold tabular-nums">
+                      {von} – {bis}{e.end_zeit ? " Uhr" : ""}
+                    </div>
+                    <div className="text-xs text-muted-foreground truncate">
+                      {auftrag ? `${auftrag.nr} ${auftrag.titel}` : (e.beschreibung && e.beschreibung !== "Tagesarbeitszeit" ? e.beschreibung : "Allgemeine Arbeitszeit")}
+                      {e.ort ? ` · ${ortLabel(e.ort, e.maschinenpark)}` : ""}
+                    </div>
+                  </div>
+                  <div className="text-right font-semibold whitespace-nowrap">
+                    {laeuft ? <span className="text-green-700 dark:text-green-300">{elapsed.slice(0, 5)}</span> : formatDauer(e.dauer_minuten || 0)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex justify-between text-sm font-bold mt-2 px-1">
+            <span>Total heute</span>
+            <span>{formatDauer(heutigeBloecke.reduce((sum, e) => sum + (e.end_zeit ? (e.dauer_minuten || 0) : 0), 0))}{heutigeBloecke.some((e) => !e.end_zeit) ? " + läuft" : ""}</span>
+          </div>
+        </div>
       )}
     </Card>
   );
