@@ -75,6 +75,7 @@ interface CreateForm {
   datum_bis: string;
   typ: string;
   mitarbeiter_ids: string[];
+  auftrag_id: string;
 }
 
 interface EditForm {
@@ -83,6 +84,7 @@ interface EditForm {
   datum_bis: string;
   typ: string;
   mitarbeiter_ids: string[];
+  auftrag_id: string;
 }
 
 export default function Kalender() {
@@ -103,6 +105,7 @@ export default function Kalender() {
     datum_bis: "",
     typ: "termin",
     mitarbeiter_ids: [],
+    auftrag_id: "",
   });
 
   // Edit dialog state
@@ -113,6 +116,7 @@ export default function Kalender() {
     datum_bis: "",
     typ: "termin",
     mitarbeiter_ids: [],
+    auftrag_id: "",
   });
 
   const { data: eigeneTermine = [] } = useQuery<Termin[]>({
@@ -252,6 +256,7 @@ export default function Kalender() {
       datum_bis: `${dateStr}T09:00`,
       typ: "termin",
       mitarbeiter_ids: [],
+      auftrag_id: "",
     });
     setShowCreate(true);
   };
@@ -270,6 +275,7 @@ export default function Kalender() {
       datum_bis: toDatetimeLocal(t.datum_bis),
       typ: t.typ,
       mitarbeiter_ids: t.mitarbeiter_ids ?? [],
+      auftrag_id: t.auftrag_id ?? "",
     });
   };
 
@@ -280,6 +286,7 @@ export default function Kalender() {
     }
     createMut.mutate({
       ...createForm,
+      auftrag_id: createForm.typ === "auftrag" && createForm.auftrag_id ? createForm.auftrag_id : (null as any),
       datum_von: toISOString(createForm.datum_von),
       datum_bis: toISOString(createForm.datum_bis),
     });
@@ -294,6 +301,7 @@ export default function Kalender() {
     updateMut.mutate({
       id: editTermin.id,
       ...editForm,
+      auftrag_id: editForm.auftrag_id ? editForm.auftrag_id : (null as any),
       datum_von: toISOString(editForm.datum_von),
       datum_bis: toISOString(editForm.datum_bis),
     });
@@ -303,6 +311,35 @@ export default function Kalender() {
     if (!editTermin) return;
     if (!(await confirmKal({ title: `Termin löschen?`, description: `"${editTermin.titel}" wird dauerhaft gelöscht.` }))) return;
     deleteMut.mutate(editTermin.id);
+  };
+
+  // Auswahl eines bestehenden Auftrags (nur sichtbar, wenn Typ = Auftrag)
+  const auftragAuswahl = (form: CreateForm | EditForm, setForm: (f: any) => void, idPrefix: string) => {
+    if (form.typ !== "auftrag") return null;
+    const sortiert = [...auftraege].sort((a, b) => String(b.nr).localeCompare(String(a.nr)));
+    return (
+      <div className="space-y-1">
+        <Label htmlFor={`${idPrefix}-auftrag`}>Auftrag (optional)</Label>
+        <select
+          id={`${idPrefix}-auftrag`}
+          value={form.auftrag_id}
+          onChange={(e) => {
+            const a = auftraege.find((x) => x.id === e.target.value);
+            setForm({
+              ...form,
+              auftrag_id: e.target.value,
+              titel: a && !form.titel.trim() ? `${a.nr} — ${a.titel}` : form.titel,
+            });
+          }}
+          className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background min-h-[44px]"
+        >
+          <option value="">— kein Auftrag —</option>
+          {sortiert.map((a) => (
+            <option key={a.id} value={a.id}>{a.nr} — {a.titel}{(a as any).kunde ? ` (${(a as any).kunde})` : ""}</option>
+          ))}
+        </select>
+      </div>
+    );
   };
 
   const toggleMitarbeiter = (id: string, form: CreateForm | EditForm, setForm: (f: any) => void) => {
@@ -337,6 +374,7 @@ export default function Kalender() {
               datum_bis: `${dateStr}T09:00`,
               typ: "termin",
               mitarbeiter_ids: [],
+              auftrag_id: "",
             });
             setShowCreate(true);
           }}
@@ -575,7 +613,7 @@ export default function Kalender() {
               <select
                 id="create-typ"
                 value={createForm.typ}
-                onChange={(e) => setCreateForm({ ...createForm, typ: e.target.value })}
+                onChange={(e) => setCreateForm({ ...createForm, typ: e.target.value, auftrag_id: e.target.value === "auftrag" ? createForm.auftrag_id : "" })}
                 className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background min-h-[44px]"
               >
                 {TYP_OPTIONS.map((o) => (
@@ -583,6 +621,7 @@ export default function Kalender() {
                 ))}
               </select>
             </div>
+            {auftragAuswahl(createForm, setCreateForm, "create")}
             {mitarbeiter.length > 0 && (
               <div className="space-y-1">
                 <Label>Mitarbeiter (optional)</Label>
@@ -666,7 +705,7 @@ export default function Kalender() {
               <select
                 id="edit-typ"
                 value={editForm.typ}
-                onChange={(e) => setEditForm({ ...editForm, typ: e.target.value })}
+                onChange={(e) => setEditForm({ ...editForm, typ: e.target.value, auftrag_id: e.target.value === "auftrag" ? editForm.auftrag_id : "" })}
                 className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background min-h-[44px]"
               >
                 {TYP_OPTIONS.map((o) => (
@@ -674,6 +713,7 @@ export default function Kalender() {
                 ))}
               </select>
             </div>
+            {auftragAuswahl(editForm, setEditForm, "edit")}
             {mitarbeiter.length > 0 && (
               <div className="space-y-1">
                 <Label>Mitarbeiter (optional)</Label>
