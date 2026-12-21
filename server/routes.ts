@@ -7563,7 +7563,7 @@ export async function registerRoutes(
         .from("zeiteintraege").select("*").eq("auftrag_id", auftragsId).order("datum");
       if (zeitError) return res.status(500).json({ error: zeitError.message });
 
-      const bereichMap: Record<string, string> = { "Avor": "Planung/AVOR", "Werkstatt": "Werkstatt", "Montage": "Montage" };
+      const bereichMap: Record<string, string> = { "Avor": "Planung/AVOR", "Werkstatt": "Werkstatt", "Montage": "Montage", "Fremdmontage": "Montage" };
       const zeitRows = (zeitData as any[]).map((ze: any) => {
         const ortZe = ze.ort || "Montage";
         const satz = stundensatzFuer(saetze as any[], ze.ort, ze.maschinenpark);
@@ -7632,7 +7632,7 @@ export async function registerRoutes(
       const ortZe = ze.ort || "Montage";
       const satz = stundensatzFuer(saetze as any[], ze.ort, ze.maschinenpark);
       const stunden = (ze.dauer_minuten || 0) / 60;
-      const bereichMap: Record<string, string> = { "Avor": "Planung/AVOR", "Werkstatt": "Werkstatt", "Montage": "Montage" };
+      const bereichMap: Record<string, string> = { "Avor": "Planung/AVOR", "Werkstatt": "Werkstatt", "Montage": "Montage", "Fremdmontage": "Montage" };
       const bereich = ze.bereich || bereichMap[ortZe] || ortZe;
       await identity.client.from("nachkalkulation_stunden").insert({
         auftrag_id: auftragsId, tenant_id: identity.tenantId, bereich,

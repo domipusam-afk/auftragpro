@@ -1411,7 +1411,7 @@ function OffertenTab({ id, auftrag, vorlage, onVorlageUebernommen, preiseSichtba
 }
 
 // ─── Ort/Maschinenpark Select (inline) ───────────────────────────────────────
-const ORT_OPTIONS_D = ["Avor", "Werkstatt", "Montage"] as const;
+const ORT_OPTIONS_D = ["Avor", "Werkstatt", "Montage", "Fremdmontage"] as const;
 const MASCHINEN_OPTIONS_D = ["Kleine Maschinen", "Mittlere Maschinen", "Grosse Maschinen"] as const;
 
 function ortLabelD(ort?: string | null, maschine?: string | null): string {

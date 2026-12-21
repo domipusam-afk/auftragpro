@@ -27,7 +27,7 @@ import { STATUS_BADGE } from "@/lib/format";
 const OPEN_STATUSES = ["anfrage", "angebot", "bestaetigt", "in_arbeit", "qualitaet", "rechnung"];
 
 // Ort-Optionen
-const ORT_OPTIONS = ["Avor", "Werkstatt", "Montage"] as const;
+const ORT_OPTIONS = ["Avor", "Werkstatt", "Montage", "Fremdmontage"] as const;
 type OrtType = typeof ORT_OPTIONS[number];
 const MASCHINEN_OPTIONS = ["Kleine Maschinen", "Mittlere Maschinen", "Grosse Maschinen"] as const;
 

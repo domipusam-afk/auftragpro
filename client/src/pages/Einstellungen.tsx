@@ -599,7 +599,7 @@ function StundensaetzeTab() {
     grouped[s.ort].push(s);
   }
 
-  const ORT_ICONS: Record<string, string> = { Avor: "📋", Werkstatt: "🏭", Montage: "🔧", Büro: "🏢", Garten: "🌱", Aussendienst: "🚗" };
+  const ORT_ICONS: Record<string, string> = { Avor: "📋", Werkstatt: "🏭", Montage: "🔧", Fremdmontage: "🔧", Büro: "🏢", Garten: "🌱", Aussendienst: "🚗" };
 
   return (
     <Card className="p-6 bg-card">
