@@ -46,6 +46,7 @@ interface Props {
 interface Kunde {
   id: string;
   firma: string;
+  anrede?: string | null;
   vorname: string;
   nachname: string;
   email: string;
@@ -165,6 +166,18 @@ export default function AuftragForm({ id }: Props) {
     }));
     setKundePopoverOpen(false);
   };
+
+  // Ansprechperson der Firma (steht im Kunden, nicht im Auftrag) — nur zur Anzeige.
+  const normName = (t: unknown) => String(t ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  const ansprechKunde = form.kunde.trim()
+    ? kunden.find((k) => istFirma(k.firma) && normName(k.firma) === normName(form.kunde))
+    : undefined;
+  const ansprechBegruessung = !ansprechKunde ? "" : (() => {
+    const nach = String(ansprechKunde.nachname || "").trim();
+    if (nach && /^herr/i.test(String(ansprechKunde.anrede || ""))) return `Sehr geehrter Herr ${nach}`;
+    if (nach && /^frau/i.test(String(ansprechKunde.anrede || ""))) return `Sehr geehrte Frau ${nach}`;
+    return "Sehr geehrte Damen und Herren";
+  })();
 
   const mut = useMutation({
     mutationFn: async () => {
@@ -417,6 +430,13 @@ export default function AuftragForm({ id }: Props) {
                 placeholder="z.B. Müller AG oder Hans Müller"
               />
               {errors.kunde && <p className="text-sm text-destructive mt-1">{errors.kunde}</p>}
+              {ansprechKunde && (
+                <p className="text-xs text-muted-foreground mt-1" data-testid="text-ansprechperson">
+                  Ansprechperson: {[ansprechKunde.anrede, ansprechKunde.vorname, ansprechKunde.nachname].filter(Boolean).join(" ") || "nicht hinterlegt"}
+                  {" · "}Begrüssung auf der Rechnung: {ansprechBegruessung}
+                  {" · "}Änderbar unter Kunden
+                </p>
+              )}
             </div>
             <div className="md:col-span-2">
               <Label htmlFor="kunde_adresse">Adresse</Label>
