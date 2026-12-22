@@ -143,6 +143,27 @@ type DocumentDownloadInput = {
   readonly tenantId: string;
 };
 
+// Spesen einer Firma fuer die Exporte (Belegdatum im Zeitraum, falls angegeben).
+// Spesen sind BRUTTO erfasst; der Satz steht je Beleg (spesen.mwst_satz).
+async function ladeSpesenFuerExport(tenantId: string | undefined, firmaNr: 1 | 2, von?: string, bis?: string) {
+  let q = supabase.from("spesen")
+    .select("id,datum,mitarbeiter,kategorie,beschreibung,betrag,mwst_satz,waehrung,ausbezahlt_am")
+    .eq("firma_nr", firmaNr)
+    .order("datum", { ascending: true });
+  if (tenantId) q = q.eq("tenant_id", tenantId);
+  if (von) q = q.gte("datum", von);
+  if (bis) q = q.lte("datum", bis);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data || []).map((z: any) => {
+    const brutto = Math.round((Number(z.betrag) || 0) * 100) / 100;
+    const satz = Number(z.mwst_satz) || 0;
+    const netto = spesenNetto(brutto, satz);
+    const mwst = Math.round((brutto - netto) * 100) / 100;
+    return { ...z, brutto, satz, netto, mwst };
+  });
+}
+
 function firmaNrAusParam(value: unknown): 1 | 2 {
   return String(value ?? "") === "2" ? 2 : 1;
 }
@@ -3449,9 +3470,10 @@ export async function registerRoutes(
         .from("eingangsrechnungen")
         .select("*")
         .eq("firma_nr", firmaNr)
-        .gte("erstellt", datumVon)
-        .lte("erstellt", datumBis + "T23:59:59")
-        .order("erstellt", { ascending: true });
+        .neq("status", "storniert")
+        .gte("datum", datumVon)
+        .lte("datum", datumBis)
+        .order("datum", { ascending: true });
       const { data: eingang } = await (tenantId
         ? eingangQuery.eq("tenant_id", tenantId)
         : eingangQuery
@@ -3470,8 +3492,8 @@ export async function registerRoutes(
           const brutto = Number(e.betrag) || 0;
           const netto  = Math.round((brutto / (1 + mwstSatz / 100)) * 100) / 100;
           const mwst   = Math.round((brutto - netto) * 100) / 100;
-          const datum  = e.erstellt
-            ? new Date(e.erstellt).toLocaleDateString("de-CH", { day: "2-digit", month: "2-digit", year: "numeric" })
+          const datum  = e.datum
+            ? String(e.datum).slice(0, 10).split("-").reverse().join(".")
             : "";
           const beschr = csvText(e.beschreibung || e.lieferant) || "Eingangsrechnung";
           totalNettoEingang += netto;
@@ -3493,6 +3515,37 @@ export async function registerRoutes(
           ].join(sep));
         }
         csvLines.push([`Total Eingangsrechnungen`, "", "", "", "", totalNettoEingang.toFixed(2), "", totalMwstEingang.toFixed(2), totalBruttoEingang.toFixed(2), "CHF", ""].join(sep));
+      }
+
+      // === SPESEN (Auslagen von Mitarbeitern, brutto erfasst, Satz je Beleg) ===
+      // Konto 2000 = Verbindlichkeit gegenueber dem Mitarbeiter bis zur Auszahlung; Aufwandkonto
+      // ist ein Platzhalter und wird mit dem Treuhaender abgestimmt.
+      const spesenListe = await ladeSpesenFuerExport(tenantId, firmaNr, datumVon, datumBis);
+      if (spesenListe.length > 0) {
+        csvLines.push(``);
+        csvLines.push(`=== Spesen (Auslagen Mitarbeiter) ===`);
+        let totalNettoSpesen = 0;
+        let totalMwstSpesen = 0;
+        let totalBruttoSpesen = 0;
+        for (const z of spesenListe) {
+          totalNettoSpesen += z.netto;
+          totalMwstSpesen += z.mwst;
+          totalBruttoSpesen += z.brutto;
+          csvLines.push([
+            String(z.datum || "").slice(0, 10).split("-").reverse().join("."),
+            z.id || "",
+            csvText(`Spesen ${z.mitarbeiter} - ${z.kategorie}${z.beschreibung ? ": " + z.beschreibung : ""}`),
+            "2000",
+            "4000",
+            z.netto.toFixed(2),
+            `${z.satz.toFixed(1)}%`,
+            z.mwst.toFixed(2),
+            z.brutto.toFixed(2),
+            z.waehrung || "CHF",
+            z.ausbezahlt_am ? String(z.ausbezahlt_am).slice(0, 10).split("-").reverse().join(".") : "",
+          ].join(sep));
+        }
+        csvLines.push([`Total Spesen`, "", "", "", "", totalNettoSpesen.toFixed(2), "", totalMwstSpesen.toFixed(2), totalBruttoSpesen.toFixed(2), "CHF", ""].join(sep));
       }
 
       const csvContent = csvLines.join("\r\n") + "\r\n";
@@ -9538,7 +9591,9 @@ export async function registerRoutes(
 
       if (!typ || typ === "eingangsrechnungen") {
         // Eingangsrechnungen — Spalte ebenfalls "erstellt" pruefen
-        const eingangsrechnungenQuery = supabase.from("eingangsrechnungen").select("*").eq("firma_nr", firmaNr).order("erstellt");
+        let eingangsrechnungenQuery = supabase.from("eingangsrechnungen").select("*").eq("firma_nr", firmaNr).neq("status", "storniert").order("datum");
+        if (von) eingangsrechnungenQuery = eingangsrechnungenQuery.gte("datum", String(von));
+        if (bis) eingangsrechnungenQuery = eingangsrechnungenQuery.lte("datum", String(bis));
         const eirResult = await (tenantId
           ? eingangsrechnungenQuery.eq("tenant_id", tenantId)
           : eingangsrechnungenQuery
@@ -9559,6 +9614,11 @@ export async function registerRoutes(
           const datumStr = (e.datum || e.erstellt || "");
           const datumFmt = datumStr ? String(datumStr).slice(0, 10) : "";
           lines.push(`Eingangsrechnung;${e.id || ""};${datumFmt};${e.faellig_datum || ""};${(e.lieferant || "").replace(/;/g, " ")};${netto.toFixed(2)};${mwstSatz.toFixed(1)};${mwst.toFixed(2)};${brutto.toFixed(2)};${e.status || "offen"}`);
+        }
+        // Spesen (Auslagen Mitarbeiter) als eigene Zeilen im selben Block, gleiche Spalten.
+        for (const z of await ladeSpesenFuerExport(tenantId, firmaNr, von ? String(von) : undefined, bis ? String(bis) : undefined)) {
+          const lieferant = `${z.mitarbeiter} - ${z.kategorie}`.replace(/;/g, " ");
+          lines.push(`Spesen;${z.id || ""};${String(z.datum || "").slice(0, 10)};;${lieferant};${z.netto.toFixed(2)};${z.satz.toFixed(1)};${z.mwst.toFixed(2)};${z.brutto.toFixed(2)};${z.ausbezahlt_am ? "ausbezahlt" : "offen"}`);
         }
       }
 
