@@ -374,8 +374,8 @@ export default function Spesen() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold">{s.mitarbeiter}</span>
                       <Badge variant="outline">{s.kategorie}</Badge>
-                      {firmen.hatZweiteFirma && Number(s.firma_nr) === 2 && (
-                        <Badge variant="outline" className="text-[10px]">{firmen.firma2Name}</Badge>
+                      {firmen.hatZweiteFirma && (
+                        <Badge variant="outline" className={cn("text-[10px]", Number(s.firma_nr) === 2 ? "border-orange-400 text-orange-700" : "text-muted-foreground")}>{firmen.name(s.firma_nr)}</Badge>
                       )}
                       <span className="text-sm font-bold" style={{ color: "#e8620a" }}>{formatCHF(Number(s.betrag))}</span>
                     </div>

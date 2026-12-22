@@ -237,8 +237,8 @@ export default function Eingangsrechnungen() {
                       <Badge variant="outline" className={cn(STATUS_COLOR[r.status] || "")}>
                         {r.status.charAt(0).toUpperCase() + r.status.slice(1)}
                       </Badge>
-                      {firmen.hatZweiteFirma && Number(r.firma_nr) === 2 && (
-                        <Badge variant="outline" className="text-[10px]">{firmen.firma2Name}</Badge>
+                      {firmen.hatZweiteFirma && (
+                        <Badge variant="outline" className={cn("text-[10px]", Number(r.firma_nr) === 2 ? "border-orange-400 text-orange-700" : "text-muted-foreground")}>{firmen.name(r.firma_nr)}</Badge>
                       )}
                       <span className="text-sm font-bold" style={{ color: "#e8620a" }}>
                         {formatCHF(r.betrag)}
